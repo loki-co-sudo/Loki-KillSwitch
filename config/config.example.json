@@ -1,0 +1,12 @@
+{
+  "scan_interval_sec": 1,
+  "log_path": "/var/log/loki-killswitch.log",
+  "pid_file": "/run/loki-killswitch.pid",
+  "vpn": {
+    "interface": "wg0",
+    "allowed_exceptions": []
+  },
+  "notification": {
+    "enabled": true
+  }
+}

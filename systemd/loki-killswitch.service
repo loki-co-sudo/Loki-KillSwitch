@@ -1,0 +1,23 @@
+[Unit]
+Description=Loki KillSwitch - VPN disconnect kill switch
+After=network.target ufw.service
+Wants=network.target
+
+[Service]
+# Loki Protection(systemd/loki-protection.service)と同じ設計方針を踏襲する。
+# Type=notify + WatchdogSec の運用はT2-2で実装してから有効化すること
+# (未実装のままType=notifyにすると起動がタイムアウトし続けるため、まずはsimpleにしておく)。
+Type=simple
+ExecStart=/usr/local/bin/loki-killswitch --config /etc/loki-killswitch/config.json run
+Restart=always
+RestartSec=5
+User=root
+NoNewPrivileges=true
+
+# T2-2実装時に、Loki Protectionのservice fileを参考にハードニング
+# (ProtectSystem/ProtectHome/CapabilityBoundingSet等)を追加すること。
+# 現時点では最小構成のまま(未実装のデーモンを常駐起動させても無害なため)。
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+
+[Install]
+WantedBy=multi-user.target

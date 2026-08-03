@@ -1,0 +1,2 @@
+# 現時点では標準ライブラリのみで実装する方針(/sys/class/net の読み取り、ip/ufw コマンド呼び出し)。
+# 実装を進める中でpsutil等が必要になった場合はここに追加し、pyproject.tomlのdependenciesも合わせて更新すること。

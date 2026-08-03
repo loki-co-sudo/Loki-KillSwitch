@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "loki-killswitch"
+version = "0.1.0"
+description = "VPN切断を検知し、ネットワーク通信を自動遮断するキルスイッチ(Loki Protectionの姉妹プロジェクト)"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = []
+
+[project.scripts]
+loki-killswitch = "loki_killswitch.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["loki_killswitch*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

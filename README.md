@@ -1,0 +1,73 @@
+# Loki KillSwitch
+
+> **現在の状態: 未実装(スケルトンのみ)。** このREADMEとロードマップ(`docs/ROADMAP.md`)に
+> 従って実装を進めるための土台だけができている状態です。実装を始める前に
+> `docs/ROADMAP.md` の Phase 1 から着手してください。
+
+## これは何のためのツールか(パソコン操作に詳しくない方向けの説明)
+
+**一言でいうと、VPNが切れた瞬間に自動でネットをすべて止める「命綱」です。**
+
+VPN経由で作業しているとき、VPN接続が何らかの理由で突然切れると、それまでVPN越しに
+守られていた通信が、一瞬で「VPN無しの生の回線」に切り替わってしまうことがあります。
+気づかないうちに、本来隠したかった通信(自分のIPアドレス等)が外部に漏れてしまう
+リスクがあります。
+
+このツールは、VPNの接続状態を常に見張り、**VPNが切れたと分かった瞬間に、
+ネットワーク通信そのものを強制的に止めます。** VPNが復旧するか、自分で
+明示的に解除するまで、その状態を保ちます。
+
+- **何をしてくれるの?**
+  - 指定したVPN(WireGuard/OpenVPN等のインターフェース)を常時監視します。
+  - VPNが切断されたら、即座に(VPN経由以外の)ネットワーク通信を遮断します
+    (いわゆる「キルスイッチ」)。
+  - VPNが復旧すれば自動的に、または手動コマンドで通信を再開できます。
+  - 何が起きたかはログと(可能であれば)デスクトップ通知に残ります。
+
+- **なぜ必要なの?**
+  - ペネトレーションテストや調査等、身元(IPアドレス)を隠す必要がある作業中に、
+    VPN切断に気づかないまま通信を続けてしまう事故を防ぐためです。
+
+より技術的な内容は以下を参照してください。
+
+## 位置づけ: Loki Protectionとの役割分担
+
+このマシンには既に [Loki Protection](../Loki-Protection-for-Kali-Linux/) という
+ネットワーク境界防御ツールがある。Loki Protectionは`network.egress.default_deny_egress`
+という「許可した宛先以外への外向き通信を全て遮断する」機能を既に持っているが、
+これは**常時有効な予防策**であり、「VPN接続時だけ許可し、VPN切断を検知したら
+遮断する」という**VPN状態に連動した動的な制御**は担当していない。
+
+Loki KillSwitchは、この「VPN状態に連動する」部分に特化する。両者は同じUFWを
+操作するため、**ルールの衝突を避ける設計が必須**(詳細は`docs/ROADMAP.md`の
+Phase 0を参照)。
+
+| 領域 | 担当 |
+|---|---|
+| 常時の許可リスト方式の出口制御 | Loki Protection (`network.egress.default_deny_egress`) |
+| VPN接続状態に連動した動的な全遮断/解除 | **Loki KillSwitch** |
+
+## 技術スタック(方針)
+
+- **言語**: Python 3.9+ (Loki Protectionと共通。UFW操作・ネットワークインターフェース
+  監視の実装パターンを流用しやすいため)
+- **常駐方式**: systemd システムサービス(root権限、`systemd/`にテンプレート済み)
+- **ファイアウォール操作**: `ufw` コマンド経由(Loki Protectionと同じ方式で統一)
+- **設定**: JSON(`config/config.example.json`、Loki Protectionと同じ形式)
+
+## セットアップ(実装完了後の想定。現時点では未実装)
+
+```bash
+sudo bash scripts/install.sh
+sudo loki-killswitch init-config
+sudo systemctl start loki-killswitch
+```
+
+## 開発を始める人へ
+
+1. `docs/ROADMAP.md` を読み、Phase 1(MVP)から着手する。
+2. 開発ルールは `CLAUDE.md` に従う(ループ開発・README更新必須・完了後は自動commit/push)。
+3. 実装中の判断や引き継ぎ事項は `docs/HANDOFF.md` に随時追記する。
+4. Loki Protection(`~/projects/Loki-Protection-for-Kali-Linux`)のコードとREADMEは、
+   同じ作者・同じ運用環境向けの姉妹プロジェクトなので、実装パターン(UFW操作、
+   systemdハードニング、デスクトップ通知、ログ形式)を積極的に参考にしてよい。
