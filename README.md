@@ -91,7 +91,15 @@ Phase 0を参照)。
   - **既知の限界**: 武装は新規のoutbound接続を遮断するが、武装前から確立済みの
     接続(ESTABLISHED)そのものを強制切断するわけではない。切断すべき既存接続を
     能動的に殺す機能は現時点では実装していない。
-- [ ] Phase 2(設定/CLI・systemd化・デスクトップ通知) — 未着手
+- [x] T2-1 設定ファイル・`init-config`コマンド(`loki_killswitch/config.py`)
+  - `loki-killswitch init-config` が `config/config.example.json`
+    (コメント付きテンプレート)を `/etc/loki-killswitch/config.json` へコピーする。
+    既存ファイルがあれば保持し(`--force`で上書き可能)、テンプレートが
+    見つからない環境ではコード内蔵の既定値をJSONとして書き出す。
+  - `scripts/install.sh` は個別にファイルをコピーするのをやめ、
+    `loki-killswitch init-config` を呼ぶ1つの経路に統一した。
+- [ ] T2-2 systemdサービス化 — 未着手
+- [ ] T2-3 デスクトップ通知 — 未着手
 - [ ] GUI(トレイアプリ) — 未着手
 
 ## 技術スタック(方針)
@@ -102,13 +110,21 @@ Phase 0を参照)。
 - **ファイアウォール操作**: `ufw` コマンド経由(Loki Protectionと同じ方式で統一)
 - **設定**: JSON(`config/config.example.json`、Loki Protectionと同じ形式)
 
-## セットアップ(実装完了後の想定。現時点では未実装)
+## セットアップ
 
 ```bash
-sudo bash scripts/install.sh
-sudo loki-killswitch init-config
-sudo systemctl start loki-killswitch
+sudo bash scripts/install.sh   # パッケージインストール + 設定ファイル作成(init-config含む)
+
+# /etc/loki-killswitch/config.json を編集し、vpn.interfaceとvpn.allowed_exceptions
+# (VPNサーバのエンドポイントを必ず含める)を設定してから:
+sudo loki-killswitch status              # 現在のVPN/キルスイッチ状態を確認
+sudo loki-killswitch run --dry-run       # まずdry-runで動作を確認(実際にはufwを変更しない)
+sudo loki-killswitch run                 # フォアグラウンドで起動(Ctrl-Cで停止・自動解除)
 ```
+
+**systemdサービスとしての常駐化はT2-2で未実装。** それまでは上記のように
+`run`をフォアグラウンドで実行するか、手動で`systemd/loki-killswitch.service`を
+`/etc/systemd/system/`へ配置すること。
 
 ## 開発を始める人へ
 

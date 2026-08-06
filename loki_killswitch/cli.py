@@ -1,16 +1,10 @@
-"""Loki KillSwitch CLI エントリポイント。
-
-`init-config` は docs/ROADMAP.md Phase 2 T2-1 で実装する(それまでは
-「未実装」を明示して終了する。黙って何もしない・誤動作するよりは、
-ここで止まる方が安全なため)。
-"""
+"""Loki KillSwitch CLI エントリポイント。"""
 from __future__ import annotations
 
 import argparse
-import sys
 
 from . import __version__
-from .config import DEFAULT_CONFIG_PATH, load_config
+from .config import DEFAULT_CONFIG_PATH, init_config, load_config
 from .daemon import KillSwitchDaemon, disarm, get_status, restore_firewall
 from .logging_utils import setup_logger
 
@@ -25,7 +19,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_run = sub.add_parser("run", help="デーモンをフォアグラウンドで起動する")
     p_run.add_argument("--dry-run", action="store_true", help="UFWコマンドを実行せずログのみ出力する")
 
-    sub.add_parser("init-config", help="デフォルト設定ファイルを作成する(未実装、T2-1)")
+    p_init_config = sub.add_parser("init-config", help="デフォルト設定ファイルを作成する")
+    p_init_config.add_argument(
+        "--force", action="store_true", help="既存の設定ファイルがあっても上書きする"
+    )
     sub.add_parser("status", help="現在のVPN状態/キルスイッチ状態を表示する")
 
     p_disarm = sub.add_parser("disarm", help="遮断を強制解除する")
@@ -41,6 +38,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     config = load_config(args.config)
+
+    if args.command == "init-config":
+        target, created = init_config(args.config, force=args.force)
+        if created:
+            print(f"設定ファイルを作成しました: {target}")
+        else:
+            print(f"既存の設定ファイルを保持します: {target}")
+        return 0
 
     if args.command == "run":
         logger = setup_logger(config.get("log_path", "/var/log/loki-killswitch.log"))
@@ -66,8 +71,8 @@ def main(argv: list[str] | None = None) -> int:
         ok = restore_firewall(config, dry_run=args.dry_run, logger=logger)
         return 0 if ok else 1
 
-    print(f"[未実装] '{args.command}' はまだ実装されていません。docs/ROADMAP.md を参照してください。", file=sys.stderr)
-    return 1
+    # argparseのsubparsersが上記5コマンドに限定しているため、ここには到達しない。
+    raise AssertionError(f"未知のサブコマンド: {args.command!r}")
 
 
 if __name__ == "__main__":

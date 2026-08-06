@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Loki KillSwitch のインストールスクリプト。
-# 現時点ではPythonパッケージのインストールと設定ファイルの作成までしか行わない。
 # systemdサービスの自動登録は docs/ROADMAP.md の T2-2 実装後に追加すること
 # (Loki Protectionの scripts/install.sh の "== systemd サービスの登録 ==" 節を参考にできる)。
 set -euo pipefail
@@ -22,13 +21,7 @@ echo "== Python パッケージのインストール =="
 python3 -m pip install --break-system-packages -e "$PROJECT_ROOT"
 
 echo "== 設定ファイルの作成 =="
-mkdir -p /etc/loki-killswitch
-if [[ ! -f /etc/loki-killswitch/config.json ]]; then
-  cp "$PROJECT_ROOT/config/config.example.json" /etc/loki-killswitch/config.json
-  echo "設定ファイルを作成しました: /etc/loki-killswitch/config.json"
-else
-  echo "既存の設定ファイルを保持します: /etc/loki-killswitch/config.json"
-fi
+loki-killswitch init-config
 
 echo ""
 echo "[未実装] systemdサービスの自動登録はまだ実装されていません(docs/ROADMAP.md T2-2)。"

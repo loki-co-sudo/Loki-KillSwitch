@@ -1,4 +1,7 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from loki_killswitch import __version__
 from loki_killswitch.cli import build_parser, main
@@ -22,10 +25,16 @@ class CliTest(unittest.TestCase):
         exit_code = main(["--config", "/tmp/this-path-should-not-exist-loki-killswitch.json", "status"])
         self.assertEqual(exit_code, 0)
 
-    def test_init_config_is_still_unimplemented(self):
-        # init-configはT2-1で実装するまでプレースホルダーのまま。
-        exit_code = main(["--config", "/tmp/this-path-should-not-exist-loki-killswitch.json", "init-config"])
-        self.assertEqual(exit_code, 1)
+    def test_init_config_creates_file_and_returns_zero(self):
+        # T2-1でinit-configを実装したため、旧来の「未実装」プレースホルダー挙動
+        # (常に1を返す)は本コミットで置き換える。
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "config.json"
+            exit_code = main(["--config", str(target), "init-config"])
+            self.assertEqual(exit_code, 0)
+            self.assertTrue(target.exists())
+            config = json.loads(target.read_text())
+            self.assertIn("vpn", config)
 
 
 if __name__ == "__main__":
