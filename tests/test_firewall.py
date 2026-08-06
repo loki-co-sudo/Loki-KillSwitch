@@ -115,6 +115,18 @@ class FirewallControllerTest(unittest.TestCase):
         self.assertTrue(any("default allow outgoing" in c for c in cmds))
         self.assertFalse(controller.is_armed())
 
+    def test_release_keeps_marker_when_delete_command_fails(self):
+        controller = self._make_controller(allowed_exceptions=["8.8.8.8"])
+        with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory()):
+            controller.apply_lockdown()
+        self.assertTrue(controller.is_armed())
+
+        with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory(fail_args=["delete"])):
+            controller.release_lockdown()
+        # 削除コマンドが失敗した場合、markerを消してはいけない
+        # (「解除済み」と偽ると、実際には遮断されたままrestore-firewallの手段を失うため)。
+        self.assertTrue(controller.is_armed())
+
     def test_release_when_not_armed_is_noop(self):
         controller = self._make_controller()
         with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory()) as mock_run:

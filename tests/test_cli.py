@@ -14,10 +14,17 @@ class CliTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             build_parser().parse_args([])
 
-    def test_unimplemented_subcommand_returns_nonzero(self):
-        # Phase 1のタスクが実装されるまでは、黙って何もしないより明示的に
-        # 失敗させる方が安全(README/cli.py参照)。
-        exit_code = main(["status"])
+    def test_status_command_is_implemented_and_returns_zero(self):
+        # T1-3でstatusを実装したため、旧来の「未実装」プレースホルダー挙動
+        # (常に1を返す)は本コミットで置き換える。statusはroot権限無しで
+        # 読める情報(marker + operstate)だけで完結するので、テスト環境でも
+        # 安全に実行できる(ufwコマンドは一切呼ばれない)。
+        exit_code = main(["--config", "/tmp/this-path-should-not-exist-loki-killswitch.json", "status"])
+        self.assertEqual(exit_code, 0)
+
+    def test_init_config_is_still_unimplemented(self):
+        # init-configはT2-1で実装するまでプレースホルダーのまま。
+        exit_code = main(["--config", "/tmp/this-path-should-not-exist-loki-killswitch.json", "init-config"])
         self.assertEqual(exit_code, 1)
 
 

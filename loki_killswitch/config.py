@@ -10,6 +10,7 @@ DEFAULT_CONFIG_PATH = "/etc/loki-killswitch/config.json"
 DEFAULT_CONFIG: dict[str, Any] = {
     "scan_interval_sec": 1,
     "log_path": "/var/log/loki-killswitch.log",
+    "pid_file": "/run/loki-killswitch.pid",
     "vpn": {
         "interface": "wg0",
         "allowed_exceptions": [],

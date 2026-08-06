@@ -70,7 +70,23 @@ Phase 0を参照)。
     `IP:ポート/プロトコル`、IPv6は`[アドレス]:ポート`。
     **VPNサーバのエンドポイント(IP:ポート)を必ず含めること。** 含めないまま武装すると
     VPN自体の再接続がブロックされ、T1-3の自動解除が発火しなくなる。
-- [ ] T1-3 VPN復旧時の自動解除・手動解除コマンド — 未着手
+- [x] T1-3 VPN復旧時の自動解除・手動解除コマンド(`loki_killswitch/daemon.py`)
+  - `KillSwitchDaemon` が `VpnMonitor` と `FirewallController` を統合し、VPN切断/復旧の
+    確定イベントに応じて自動で武装/解除する。
+  - 起動直後の初回サンプルは即座に確定するため、**起動時に必ずVPN状態を再評価**する
+    (前回異常終了で武装したまま残ったmarkerも、VPNが既に復旧していれば起動直後に自動解除される)。
+  - `SIGTERM`/`SIGINT`受信時はシグナルハンドラでは停止フラグを立てるだけにし、
+    実際の解除処理(`release_lockdown`)はメインループ側の`stop()`で行う
+    (シグナルハンドラ内でufwコマンドを含む重い処理をしない設計)。
+  - VPN監視スレッドのコールバックとシグナル経由の`stop()`が同時にufw操作を行わないよう、
+    `threading.Lock`で排他制御する。
+  - CLI: `loki-killswitch status`(root権限不要。markerファイルと`/sys/class/net`の
+    読み取りだけで完結し、GUIトレイも同じ情報源を使う)、`loki-killswitch disarm`
+    (強制解除)、`loki-killswitch restore-firewall`(異常終了後の手動復旧。
+    処理内容はdisarmと同じ)を実装。
+  - **既知の限界**: 武装は新規のoutbound接続を遮断するが、武装前から確立済みの
+    接続(ESTABLISHED)そのものを強制切断するわけではない。切断すべき既存接続を
+    能動的に殺す機能は現時点では実装していない。
 - [ ] Phase 2(設定/CLI・systemd化・デスクトップ通知) — 未着手
 - [ ] GUI(トレイアプリ) — 未着手
 

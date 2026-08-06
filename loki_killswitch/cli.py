@@ -1,7 +1,8 @@
 """Loki KillSwitch CLI エントリポイント。
 
-現時点ではコマンドライン引数の骨格のみ。各サブコマンドの実処理は
-docs/ROADMAP.md の該当タスク(T1-2, T1-3, T2-1)で実装する。
+`init-config` は docs/ROADMAP.md Phase 2 T2-1 で実装する(それまでは
+「未実装」を明示して終了する。黙って何もしない・誤動作するよりは、
+ここで止まる方が安全なため)。
 """
 from __future__ import annotations
 
@@ -9,7 +10,9 @@ import argparse
 import sys
 
 from . import __version__
-from .config import DEFAULT_CONFIG_PATH
+from .config import DEFAULT_CONFIG_PATH, load_config
+from .daemon import KillSwitchDaemon, disarm, get_status, restore_firewall
+from .logging_utils import setup_logger
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -19,13 +22,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_run = sub.add_parser("run", help="デーモンをフォアグラウンドで起動する(未実装)")
+    p_run = sub.add_parser("run", help="デーモンをフォアグラウンドで起動する")
     p_run.add_argument("--dry-run", action="store_true", help="UFWコマンドを実行せずログのみ出力する")
 
     sub.add_parser("init-config", help="デフォルト設定ファイルを作成する(未実装、T2-1)")
-    sub.add_parser("status", help="現在のVPN状態/キルスイッチ状態を表示する(未実装、T1-3)")
-    sub.add_parser("disarm", help="遮断を強制解除する(未実装、T1-3)")
-    sub.add_parser("restore-firewall", help="異常終了後の手動復旧(未実装、T1-3)")
+    sub.add_parser("status", help="現在のVPN状態/キルスイッチ状態を表示する")
+
+    p_disarm = sub.add_parser("disarm", help="遮断を強制解除する")
+    p_disarm.add_argument("--dry-run", action="store_true", help="UFWコマンドを実行せずログのみ出力する")
+
+    p_restore = sub.add_parser("restore-firewall", help="異常終了後の手動復旧")
+    p_restore.add_argument("--dry-run", action="store_true", help="UFWコマンドを実行せずログのみ出力する")
 
     return parser
 
@@ -33,9 +40,32 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    config = load_config(args.config)
 
-    # docs/ROADMAP.md Phase 1 の各タスクが完了するまでは、意図的に「未実装」を明示して
-    # 終了する(黙って何もしない・誤動作するよりは、ここで止まる方が安全なため)。
+    if args.command == "run":
+        logger = setup_logger(config.get("log_path", "/var/log/loki-killswitch.log"))
+        daemon = KillSwitchDaemon(config, dry_run=args.dry_run, logger=logger)
+        daemon.start(foreground=True)
+        return 0
+
+    if args.command == "status":
+        info = get_status(config)
+        armed_label = "武装中(VPN以外の通信を遮断中)" if info["armed"] else "解除済み"
+        connected_label = "接続中" if info["vpn_connected"] else "未接続"
+        print(f"VPNインターフェース: {info['iface']} (状態: {info['vpn_state']}, {connected_label})")
+        print(f"キルスイッチ: {armed_label}")
+        return 0
+
+    if args.command == "disarm":
+        logger = setup_logger(config.get("log_path", "/var/log/loki-killswitch.log"))
+        ok = disarm(config, dry_run=args.dry_run, logger=logger)
+        return 0 if ok else 1
+
+    if args.command == "restore-firewall":
+        logger = setup_logger(config.get("log_path", "/var/log/loki-killswitch.log"))
+        ok = restore_firewall(config, dry_run=args.dry_run, logger=logger)
+        return 0 if ok else 1
+
     print(f"[未実装] '{args.command}' はまだ実装されていません。docs/ROADMAP.md を参照してください。", file=sys.stderr)
     return 1
 

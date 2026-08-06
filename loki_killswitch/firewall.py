@@ -274,6 +274,11 @@ class FirewallController:
     def _write_marker(self, rule_specs: list[list[str]], original_policy: str) -> None:
         try:
             self._backup_dir.mkdir(parents=True, exist_ok=True)
+            # T2-2でsystemdユニットにUMaskの制限(例: UMask=0077)を追加すると、
+            # mkdir自体が0700相当になりGUIトレイ(非root)がディレクトリへ
+            # たどり着けなくなる。marker本体だけでなくディレクトリのパーミッションも
+            # 明示的に緩める。
+            os.chmod(self._backup_dir, 0o755)
             data = {
                 "applied_at": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
                 "iface": self._iface,

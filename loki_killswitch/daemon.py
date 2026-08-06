@@ -1,0 +1,166 @@
+"""VPN監視とファイアウォール制御を統合するデーモン本体。docs/ROADMAP.md Phase 1 T1-3。"""
+from __future__ import annotations
+
+import logging
+import os
+import signal
+import threading
+from pathlib import Path
+from typing import Any, Optional
+
+from .firewall import FirewallController
+from .vpn_monitor import InterfaceState, VpnMonitor, get_interface_state
+
+
+def _build_firewall(
+    config: dict[str, Any], dry_run: bool, logger: Optional[logging.Logger]
+) -> FirewallController:
+    vpn_cfg = config.get("vpn", {})
+    kwargs: dict[str, Any] = {}
+    if config.get("lockdown_backup_dir"):
+        kwargs["backup_dir"] = Path(config["lockdown_backup_dir"])
+    return FirewallController(
+        iface=vpn_cfg.get("interface", "wg0"),
+        allowed_exceptions=vpn_cfg.get("allowed_exceptions", []),
+        logger=logger,
+        dry_run=dry_run,
+        **kwargs,
+    )
+
+
+class KillSwitchDaemon:
+    """VpnMonitorとFirewallControllerを統合し、デーモンのライフサイクル
+    (起動/停止/シグナル処理)を管理する。
+    """
+
+    def __init__(
+        self,
+        config: dict[str, Any],
+        dry_run: bool = False,
+        logger: Optional[logging.Logger] = None,
+        sys_class_net: Path = Path("/sys/class/net"),
+    ) -> None:
+        self._config = config
+        self._dry_run = dry_run
+        self._logger = logger
+        # VpnMonitorのコールバック(監視スレッド)とstop()(メインスレッド/シグナル経由)が
+        # 同時にufw操作を行わないようにする(片方が武装処理中にもう片方が解除処理を
+        # 割り込ませると、markerと実際のUFW状態が食い違う事故になるため)。
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+
+        self._firewall = _build_firewall(config, dry_run, logger)
+        vpn_cfg = config.get("vpn", {})
+        self._monitor = VpnMonitor(
+            vpn_cfg.get("interface", "wg0"),
+            on_change=self._on_vpn_change,
+            stop_event=self._stop_event,
+            sys_class_net=sys_class_net,
+            poll_interval_sec=config.get("scan_interval_sec", 1),
+        )
+
+    def _on_vpn_change(self, connected: bool, raw_state: str) -> None:
+        with self._lock:
+            if connected:
+                self._log_info(f"VPN接続を確認しました(state={raw_state})。ロックダウンを解除します。")
+                self._firewall.release_lockdown()
+            else:
+                self._log_info(f"VPN切断を検知しました(state={raw_state})。ロックダウンを適用します。")
+                self._firewall.apply_lockdown()
+
+    def start(self, foreground: bool = True) -> None:
+        self._write_pid_file()
+        self._install_signal_handlers()
+        self._monitor.start()
+        self._log_info(f"Loki KillSwitchを起動しました(dry_run={self._dry_run})。")
+
+        if foreground:
+            try:
+                while not self._stop_event.is_set():
+                    self._stop_event.wait(0.5)
+            except KeyboardInterrupt:
+                pass
+            self.stop()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._monitor.join(timeout=10)
+        with self._lock:
+            self._firewall.release_lockdown()
+        self._remove_pid_file()
+        self._log_info("Loki KillSwitchを停止しました。")
+
+    def _install_signal_handlers(self) -> None:
+        signal.signal(signal.SIGTERM, self._on_signal)
+        signal.signal(signal.SIGINT, self._on_signal)
+
+    def _on_signal(self, signum: int, frame: Any) -> None:
+        # シグナルハンドラは停止フラグを立てるだけにする。ufwコマンドを含む
+        # 重い処理(release_lockdown)はここで実行せず、メインループ側のstop()に
+        # 任せる(シグナルハンドラ内での再入・スレッド安全性の問題を避けるため)。
+        self._log_info(f"シグナル {signum} を受信しました。停止処理を開始します。")
+        self._stop_event.set()
+
+    def _write_pid_file(self) -> None:
+        pid_path = Path(self._config.get("pid_file", "/run/loki-killswitch.pid"))
+        try:
+            pid_path.parent.mkdir(parents=True, exist_ok=True)
+            pid_path.write_text(str(os.getpid()), encoding="utf-8")
+        except OSError as exc:
+            self._log_warning(f"PIDファイルを書き込めません: {pid_path} ({exc})")
+
+    def _remove_pid_file(self) -> None:
+        pid_path = Path(self._config.get("pid_file", "/run/loki-killswitch.pid"))
+        try:
+            pid_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def _log_info(self, msg: str) -> None:
+        if self._logger:
+            self._logger.info(msg)
+
+    def _log_warning(self, msg: str) -> None:
+        if self._logger:
+            self._logger.warning(msg)
+
+
+def get_status(config: dict[str, Any], sys_class_net: Path = Path("/sys/class/net")) -> dict[str, Any]:
+    """root権限無しで読める範囲の状態を返す。
+
+    markerファイルの存在確認と`/sys/class/net`の読み取りだけで完結し、ufwコマンドは
+    一切呼ばない。GUIトレイアプリもこの関数と全く同じ情報源(marker + operstate)を使う
+    (docs/HANDOFF.md参照。専用のIPCソケットや別ステータスファイルは作らない)。
+    """
+    vpn_cfg = config.get("vpn", {})
+    iface = vpn_cfg.get("interface", "wg0")
+    raw_state = get_interface_state(iface, sys_class_net)
+    firewall = _build_firewall(config, dry_run=True, logger=None)
+    return {
+        "iface": iface,
+        "vpn_state": raw_state,
+        "vpn_connected": raw_state == InterfaceState.UP,
+        "armed": firewall.is_armed(),
+    }
+
+
+def disarm(config: dict[str, Any], dry_run: bool = False, logger: Optional[logging.Logger] = None) -> bool:
+    """遮断を強制解除する(`loki-killswitch disarm`)。"""
+    firewall = _build_firewall(config, dry_run, logger)
+    if not firewall.is_armed():
+        if logger:
+            logger.info("武装されていないため、disarmは不要です。")
+        return True
+    firewall.release_lockdown()
+    return dry_run or not firewall.is_armed()
+
+
+def restore_firewall(
+    config: dict[str, Any], dry_run: bool = False, logger: Optional[logging.Logger] = None
+) -> bool:
+    """異常終了後の手動復旧(`loki-killswitch restore-firewall`)。
+
+    disarmと同じmarkerベースの解除処理を呼ぶ(デーモンが動いていない状態からの
+    復旧を想定した名前を持つだけで、処理内容自体はdisarmと同一)。
+    """
+    return disarm(config, dry_run=dry_run, logger=logger)
