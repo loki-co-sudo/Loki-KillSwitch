@@ -5,7 +5,8 @@
   "vpn": {
     "interface": "wg0",
     "_comment_allowed_exceptions": "VPNサーバのエンドポイント(例: 203.0.113.10:51820/udp)を必ず含めること。含めないと再接続がブロックされます。",
-    "allowed_exceptions": []
+    "allowed_exceptions": [],
+    "_comment_multi_vpn": "複数VPN対応(任意、Phase 3 T3-1): 'interface'の代わりに 'interfaces': [\"wg0\", \"tun0\"] と 'policy': \"any_up\"(いずれか1つ生きていれば接続扱い)または \"required\"(+'required_interface'で必須の1つを指定)を使うと、単一の'interface'キーより優先される。"
   },
   "notification": {
     "enabled": true

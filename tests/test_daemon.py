@@ -65,6 +65,36 @@ class GetStatusTest(DaemonTestBase):
         info = get_status(self._config(), sys_class_net=self.sys_class_net)
         self.assertFalse(info["daemon_running"])
 
+    def test_multi_interface_any_up_reports_connected_via_backup(self):
+        # docs/ROADMAP.md Phase 3 T3-1: メイン(wg0)が落ちていてもバックアップ
+        # (tun0)が生きていればvpn_connectedはTrueになる(failover)。
+        self._set_iface_state("wg0", "down")
+        self._set_iface_state("tun0", "up")
+        config = self._config(vpn={"interfaces": ["wg0", "tun0"], "policy": "any_up"})
+        info = get_status(config, sys_class_net=self.sys_class_net)
+        self.assertTrue(info["vpn_connected"])
+        self.assertEqual(info["interfaces"], {"wg0": "down", "tun0": "up"})
+
+    def test_multi_interface_required_policy_ignores_backup(self):
+        self._set_iface_state("wg0", "down")
+        self._set_iface_state("tun0", "up")
+        config = self._config(
+            vpn={"interfaces": ["wg0", "tun0"], "policy": "required", "required_interface": "wg0"}
+        )
+        info = get_status(config, sys_class_net=self.sys_class_net)
+        self.assertFalse(info["vpn_connected"])
+        self.assertEqual(info["iface"], "wg0")
+
+    def test_get_status_shape_is_safe_for_cli_and_tray_consumers(self):
+        # tray_app.TrayApp._on_show_detail / cli.pyのstatus表示は info['iface'] /
+        # info['vpn_state'] / info.get('interfaces', {}) に依存している。
+        # get_status()の戻り値の形を変えたときに、これらのキーが欠けていないかを
+        # 直接固定化する(advisor指摘: status_to_displayのテストはリテラル辞書を
+        # 使っているため、get_status()自体の形の崩れを検知できない)。
+        info = get_status(self._config(), sys_class_net=self.sys_class_net)
+        for key in ("iface", "vpn_state", "interfaces", "vpn_connected", "armed", "daemon_running"):
+            self.assertIn(key, info)
+
 
 class DisarmRestoreTest(DaemonTestBase):
     def test_disarm_is_noop_when_not_armed(self):
@@ -111,6 +141,20 @@ class KillSwitchDaemonLifecycleTest(DaemonTestBase):
             daemon.stop()
         self.assertFalse(daemon._firewall.is_armed())
         self.assertFalse(self.pid_file.exists())
+
+    def test_daemon_does_not_arm_when_backup_interface_is_up(self):
+        # docs/ROADMAP.md Phase 3 T3-1: any_upポリシーでは、設定した
+        # インターフェースのいずれか1つでも生きていれば武装しない(failover)。
+        self._set_iface_state("wg0", "down")
+        self._set_iface_state("tun0", "up")
+        config = self._config(vpn={"interfaces": ["wg0", "tun0"], "policy": "any_up"})
+        with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory()):
+            daemon = KillSwitchDaemon(config, dry_run=False, sys_class_net=self.sys_class_net)
+            daemon._monitor.start()
+            time.sleep(0.05)
+            self.assertFalse(daemon._firewall.is_armed())
+            daemon._stop_event.set()
+            daemon._monitor.join(timeout=1)
 
     def test_pid_file_is_world_readable(self):
         # GUIトレイは非root権限で動き、get_status()がpid_fileを読んで

@@ -136,5 +136,43 @@ class TrayAppConstructionTest(unittest.TestCase):
         glib.timeout_add_seconds.assert_called_once()
 
 
+class ShowDetailIntegrationTest(unittest.TestCase):
+    """advisor指摘: status_to_displayのテストはリテラル辞書を使うため、
+    get_status()自体の戻り値の形が崩れても検知できない。ここではモックせず
+    実際のget_status()をTrayApp._on_show_detailへ通し、info['iface']等への
+    直接アクセスがKeyErrorにならないことを固定化する。
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _build_app(self, vpn_config: dict) -> TrayApp:
+        config_path = Path(self._tmp.name) / "config.json"
+        import json
+
+        config_path.write_text(json.dumps({"vpn": vpn_config}))
+        gtk, glib, app_indicator, _indicator_instance = _make_gi_mocks()
+        with patch("loki_killswitch.tray_app.find_cli_path", return_value=None):
+            return TrayApp(gtk, glib, app_indicator, config_path=str(config_path))
+
+    def test_show_detail_with_single_interface_config_does_not_raise(self):
+        app = self._build_app({"interface": "wg0", "allowed_exceptions": []})
+        app._on_show_detail(None)  # 例外を投げないことを確認する
+        dialog = app._gtk.MessageDialog.return_value
+        detail_text = dialog.format_secondary_text.call_args.args[0]
+        self.assertIn("wg0", detail_text)
+
+    def test_show_detail_with_multiple_interfaces_config_does_not_raise(self):
+        app = self._build_app({"interfaces": ["wg0", "tun0"], "policy": "any_up"})
+        app._on_show_detail(None)  # 例外を投げないことを確認する
+        dialog = app._gtk.MessageDialog.return_value
+        detail_text = dialog.format_secondary_text.call_args.args[0]
+        self.assertIn("wg0", detail_text)
+        self.assertIn("tun0", detail_text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -104,10 +104,14 @@ UMask=0077下で作られてしまいGUIトレイが読めなくなる。**こ�
 ## 現在の到達点と積み残し(2026-08-07時点)
 
 Phase 1(MVP)・Phase 2(運用性向上)・ユーザー要望によるGUIトレイアプリ・
-Phase 4 T4-1まで実装済み(README「実装状況」参照、pytestは全74件通過)。
-**Phase 3(T3-1/T3-2)は未着手**:
+Phase 4 T4-1・Phase 3 T3-1まで実装済み(README「実装状況」参照、pytestは全97件通過)。
+**Phase 3 T3-2(Loki Protectionとのイベント連携)のみ未着手**:
 
-- Phase 3 T3-1(複数VPN/フェイルオーバー対応): `vpn.interface`は単一文字列のみ対応。
+- Phase 3 T3-1(複数VPN/フェイルオーバー対応): **実装済み。** `vpn.interfaces`
+  (リスト)+`vpn.policy`(`any_up`/`required`)で複数インターフェースに対応した。
+  `vpn.interface`(単数)のみの旧形式は`resolve_vpn_settings()`が後方互換で
+  解決する。**実機の`/etc/loki-killswitch/config.json`は今もこの旧形式のまま**
+  (このHANDOFFの上のセクション参照。deploy時に書き換えていない)。
 - Phase 3 T3-2(Loki Protectionとのイベント連携、JSON Lines出力): 未実装。
 - Phase 4 T4-1(誤検知・誤動作の回帰スイート): **実装済み。** ROADMAP原文の
   「瞬断で誤って作動しない」は非対称デバウンス設計(down即時武装)と字面上
@@ -115,18 +119,21 @@ Phase 4 T4-1まで実装済み(README「実装状況」参照、pytestは全74�
   形で実装した(詳細はREADME「実装状況」Phase 4 T4-1参照)。停止→起動の
   冪等性(ルール増殖しないこと)も固定化済み。
 
-T3-1着手時の設計判断(advisor確認済み、2026-08-07):
+T3-1の設計判断(advisor確認済み、2026-08-07):
 - `VpnMonitor`のコールバック署名`on_change(connected: bool, raw_state: str)`は
-  変更しない(複数インターフェースの状態は`raw_state`に
-  `"wg0=up,tun0=absent"`のような文字列へ整形して詰める。daemon.pyはログ表示
-  にしか使っていないため、シグネチャ変更はリップル効果が大きい割に得るものがない)。
+  変更していない(複数インターフェースの状態は`raw_state`に
+  `"wg0=up,tun0=absent"`のような文字列へ整形して詰める。単一インターフェースの
+  場合は従来通り生の状態文字列そのままで、既存のログ・テストとの後方互換を保った)。
 - `get_status()`の戻り値は既存キー(`iface`/`vpn_state`/`vpn_connected`)を
-  維持したまま`interfaces: dict[str,str]`を追加する(削除・リネームすると
-  `tray_app.TrayApp._on_show_detail`とCLIの`status`表示がKeyErrorで壊れる。
-  どちらも`status_to_display`のテストでは検知できない箇所)。
-- 実機の`/etc/loki-killswitch/config.json`は単数形`interface`のまま
-  (このHANDOFFの上のセクション参照)。後方互換の解決ロジックに対する
-  テストは、このファイルと同じ形(単数形キーのみ)のケースを含めること。
+  維持したまま`interfaces: dict[str,str]`を追加した(削除・リネームすると
+  `tray_app.TrayApp._on_show_detail`とCLIの`status`表示がKeyErrorで壊れるため。
+  実際に`get_status()`の戻り値をそのまま両消費者へ通す統合テストを追加して
+  固定化した — `tests/test_tray_app.py::ShowDetailIntegrationTest`、
+  `tests/test_cli.py::test_status_command_shows_all_interfaces_when_multiple_configured`)。
+- `policy="required"`時、requiredでないインターフェースが生きていても武装時に
+  そのインターフェースへの`allow out`ルールは維持する(削除しない)。理由:
+  それらも依然として暗号化されたVPNトンネルであり、このツールが遮断すべき
+  「生の回線」ではないため。これは意図的な設計判断であり、バグではない。
 
 **武装/解除の実機検証は未実施**(ROADMAP.mdのルール5により、実際に`ufw`を
 実行する検証はこのセッションでは行っていない)。`ufw delete allow out on lo

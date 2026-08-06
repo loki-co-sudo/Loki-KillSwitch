@@ -184,6 +184,22 @@ Phase 0を参照)。
   - 武装→解除をN回繰り返しても、追加したallowルールと削除したallowルールの
     数・内容が一致する(=ルールが増殖しない)ことを固定化
     (`test_repeated_arm_disarm_cycles_do_not_leak_rules`)。
+- [x] Phase 3 T3-1 複数VPN/フェイルオーバー対応(`vpn_monitor.py`, `config.py`, `firewall.py`)
+  - `vpn.interfaces`(リスト)+ `vpn.policy`で複数インターフェースを監視できる。
+    `vpn.interface`(単数、既定`"wg0"`)のみの旧形式は後方互換で動き続ける
+    (`resolve_vpn_settings()`が両方を解決する。実機の`/etc/loki-killswitch/config.json`も
+    この旧形式のまま動作する)。
+  - ポリシーは2種類: `"any_up"`(既定。設定したインターフェースのいずれか1つでも
+    生きていれば接続とみなす=フェイルオーバー)、`"required"`
+    (`vpn.required_interface`で指定した1つが必須。未指定なら`interfaces`の先頭)。
+  - 武装時のallowルールは**設定した全インターフェース**に対して発行する
+    (`policy="required"`でrequired以外が生きていても、それは依然として暗号化された
+    VPNトンネルであり遮断すべき「生の回線」ではないため。設計判断はdocs/HANDOFF.md参照)。
+  - `get_status()`は後方互換のため`iface`/`vpn_state`(代表インターフェース)を
+    維持しつつ、`interfaces`(全インターフェースの生状態の辞書)を追加した。
+    `vpn_connected`は生の状態ではなくポリシー適用後の判定結果。
+    `loki-killswitch status`・GUIトレイの詳細ダイアログは複数インターフェース
+    設定時にそれぞれの状態を表示する。
 
 ## 技術スタック(方針)
 

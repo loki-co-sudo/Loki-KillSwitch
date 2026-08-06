@@ -200,10 +200,16 @@ class TrayApp:
         connected_label = "接続中" if info["vpn_connected"] else "未接続"
         armed_label = "武装中(遮断中)" if info["armed"] else "解除済み"
         daemon_label = "実行中" if info["daemon_running"] else "停止中"
+        interfaces = info.get("interfaces", {})
+        if len(interfaces) > 1:
+            iface_lines = "\n".join(f"  {name}: {state}" for name, state in sorted(interfaces.items()))
+            iface_summary = f"VPNインターフェース(複数):\n{iface_lines}"
+        else:
+            iface_summary = f"VPNインターフェース: {info['iface']} (状態: {info['vpn_state']})"
         detail = (
             f"{label}\n\n"
-            f"VPNインターフェース: {info['iface']}\n"
-            f"VPN状態: {info['vpn_state']} ({connected_label})\n"
+            f"{iface_summary}\n"
+            f"総合判定: {connected_label}\n"
             f"キルスイッチ: {armed_label}\n"
             f"監視デーモン: {daemon_label}"
         )

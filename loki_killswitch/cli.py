@@ -71,7 +71,12 @@ def main(argv: list[str] | None = None) -> int:
         armed_label = "武装中(VPN以外の通信を遮断中)" if info["armed"] else "解除済み"
         connected_label = "接続中" if info["vpn_connected"] else "未接続"
         daemon_label = "実行中" if info["daemon_running"] else "停止中"
-        print(f"VPNインターフェース: {info['iface']} (状態: {info['vpn_state']}, {connected_label})")
+        interfaces = info.get("interfaces", {})
+        if len(interfaces) > 1:
+            details = ", ".join(f"{name}={state}" for name, state in sorted(interfaces.items()))
+            print(f"VPNインターフェース(複数): {details} -> 総合判定: {connected_label}")
+        else:
+            print(f"VPNインターフェース: {info['iface']} (状態: {info['vpn_state']}, {connected_label})")
         print(f"キルスイッチ: {armed_label}")
         print(f"監視デーモン: {daemon_label}")
         if not info["vpn_connected"] and not info["armed"]:

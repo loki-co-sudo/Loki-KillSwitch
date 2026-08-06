@@ -1,4 +1,6 @@
+import io
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -37,6 +39,24 @@ class CliTest(unittest.TestCase):
             config = json.loads(target.read_text())
             self.assertIn("vpn", config)
 
+
+    def test_status_command_shows_all_interfaces_when_multiple_configured(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = Path(tmp) / "config.json"
+            config_path.write_text(
+                json.dumps({"vpn": {"interfaces": ["wg0", "tun0"], "policy": "any_up"}})
+            )
+            captured = io.StringIO()
+            old_stdout = sys.stdout
+            sys.stdout = captured
+            try:
+                exit_code = main(["--config", str(config_path), "status"])
+            finally:
+                sys.stdout = old_stdout
+        self.assertEqual(exit_code, 0)
+        output = captured.getvalue()
+        self.assertIn("wg0=", output)
+        self.assertIn("tun0=", output)
 
     def test_install_service_dry_run_does_not_require_root(self):
         with patch("loki_killswitch.cli.os.geteuid", return_value=1000), patch(

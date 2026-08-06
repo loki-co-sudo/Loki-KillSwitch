@@ -44,7 +44,7 @@ class FirewallControllerTest(unittest.TestCase):
 
     def _make_controller(self, dry_run=False, allowed_exceptions=None, loki_protection_marker=None):
         return FirewallController(
-            iface="wg0",
+            interfaces="wg0",
             allowed_exceptions=allowed_exceptions or [],
             dry_run=dry_run,
             backup_dir=self.backup_dir,

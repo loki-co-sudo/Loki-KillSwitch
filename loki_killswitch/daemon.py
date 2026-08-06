@@ -8,20 +8,28 @@ import threading
 from pathlib import Path
 from typing import Any, Optional
 
+from .config import resolve_vpn_settings
 from .firewall import FirewallController
 from .notify import DesktopNotifier
-from .vpn_monitor import InterfaceState, VpnMonitor, get_interface_state
+from .vpn_monitor import (
+    FailoverPolicy,
+    InterfaceState,
+    VpnMonitor,
+    evaluate_connected,
+    get_interfaces_state,
+)
 
 
 def _build_firewall(
     config: dict[str, Any], dry_run: bool, logger: Optional[logging.Logger]
 ) -> FirewallController:
+    interfaces, _policy, _required = resolve_vpn_settings(config)
     vpn_cfg = config.get("vpn", {})
     kwargs: dict[str, Any] = {}
     if config.get("lockdown_backup_dir"):
         kwargs["backup_dir"] = Path(config["lockdown_backup_dir"])
     return FirewallController(
-        iface=vpn_cfg.get("interface", "wg0"),
+        interfaces=interfaces,
         allowed_exceptions=vpn_cfg.get("allowed_exceptions", []),
         logger=logger,
         dry_run=dry_run,
@@ -61,13 +69,15 @@ class KillSwitchDaemon:
         self._notifier = DesktopNotifier(
             enabled=config.get("notification", {}).get("enabled", True), logger=logger
         )
-        vpn_cfg = config.get("vpn", {})
+        interfaces, policy, required_interface = resolve_vpn_settings(config)
         self._monitor = VpnMonitor(
-            vpn_cfg.get("interface", "wg0"),
+            interfaces,
             on_change=self._on_vpn_change,
             stop_event=self._stop_event,
             sys_class_net=sys_class_net,
             poll_interval_sec=config.get("scan_interval_sec", 1),
+            policy=policy,
+            required_interface=required_interface,
         )
 
     def _on_vpn_change(self, connected: bool, raw_state: str) -> None:
@@ -196,15 +206,30 @@ def get_status(config: dict[str, Any], sys_class_net: Path = Path("/sys/class/ne
     デーモン自体が動いていない状態でも起こりうる、本来最も危険な組み合わせ。
     呼び出し側(CLI/GUI)は`armed`と`vpn_connected`と`daemon_running`の3つを
     合わせて判断すること(READMEの「実装状況」に状態の一覧表がある)。
+
+    Phase 3 T3-1(複数VPN対応)で`interfaces`(全インターフェースの生状態)を追加した。
+    `iface`/`vpn_state`は後方互換のため維持し、代表インターフェース
+    (`policy="required"`なら`required_interface`、それ以外は設定順の先頭)の
+    値を入れる。`vpn_connected`は生の状態そのものではなく、フェイルオーバー
+    ポリシーを適用した後の判定結果(`evaluate_connected`)である点に注意
+    (`policy="any_up"`でバックアップが生きていれば、代表インターフェースが
+    downでも`vpn_connected`はTrueになりうる)。
     """
-    vpn_cfg = config.get("vpn", {})
-    iface = vpn_cfg.get("interface", "wg0")
-    raw_state = get_interface_state(iface, sys_class_net)
+    interfaces, policy, required_interface = resolve_vpn_settings(config)
+    states = get_interfaces_state(interfaces, sys_class_net)
+    connected = evaluate_connected(states, policy, required_interface)
+
+    primary_iface = required_interface if policy == FailoverPolicy.REQUIRED else (
+        interfaces[0] if interfaces else "wg0"
+    )
+    primary_state = states.get(primary_iface, InterfaceState.ABSENT)
+
     firewall = _build_firewall(config, dry_run=True, logger=None)
     return {
-        "iface": iface,
-        "vpn_state": raw_state,
-        "vpn_connected": raw_state == InterfaceState.UP,
+        "iface": primary_iface,
+        "vpn_state": primary_state,
+        "interfaces": states,
+        "vpn_connected": connected,
         "armed": firewall.is_armed(),
         "daemon_running": _is_daemon_running(config.get("pid_file", "/run/loki-killswitch.pid")),
     }

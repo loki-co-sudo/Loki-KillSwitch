@@ -32,7 +32,7 @@ import shutil
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 # Loki Protection側のルールと区別するための一意なコメントタグ。
 RULE_COMMENT_TAG = "loki-killswitch"
@@ -56,7 +56,7 @@ class FirewallController:
 
     def __init__(
         self,
-        iface: str,
+        interfaces: Union[str, list[str]],
         allowed_exceptions: Optional[list[str]] = None,
         logger: Optional[logging.Logger] = None,
         dry_run: bool = False,
@@ -64,7 +64,9 @@ class FirewallController:
         ufw_path: Optional[str] = None,
         loki_protection_marker_path: Path = LOKI_PROTECTION_MARKER_PATH,
     ) -> None:
-        self._iface = iface
+        # 単一文字列(従来通りの呼び出し方)も複数インターフェースのリストも受け付ける
+        # (docs/ROADMAP.md Phase 3 T3-1、複数VPN/フェイルオーバー対応)。
+        self._interfaces = [interfaces] if isinstance(interfaces, str) else list(interfaces)
         self._allowed_exceptions = list(allowed_exceptions or [])
         self._logger = logger
         self._dry_run = dry_run
@@ -151,7 +153,7 @@ class FirewallController:
             return cmds
 
         self._write_marker(rule_specs, original_policy)
-        self._log_info(f"武装しました(VPN interface={self._iface!r}, 許可例外={self._allowed_exceptions})。")
+        self._log_info(f"武装しました(VPNインターフェース={self._interfaces!r}, 許可例外={self._allowed_exceptions})。")
         return cmds
 
     def release_lockdown(self) -> list[str]:
@@ -219,10 +221,13 @@ class FirewallController:
     # -- ルール構築 -----------------------------------------------------
 
     def _build_allow_rule_specs(self) -> list[list[str]]:
-        specs: list[list[str]] = [
-            ["allow", "out", "on", "lo", "comment", RULE_COMMENT_TAG],
-            ["allow", "out", "on", self._iface, "comment", RULE_COMMENT_TAG],
-        ]
+        specs: list[list[str]] = [["allow", "out", "on", "lo", "comment", RULE_COMMENT_TAG]]
+        # 設定した全てのVPNインターフェースを許可する(policy="required"時に
+        # requiredでないインターフェースが生きていても、それは依然として暗号化
+        # されたVPNトンネルであり、遮断すべき「生の回線」ではないため。
+        # docs/HANDOFF.md T3-1参照)。
+        for iface in self._interfaces:
+            specs.append(["allow", "out", "on", iface, "comment", RULE_COMMENT_TAG])
         for entry in self._allowed_exceptions:
             specs.extend(self._parse_exception(entry))
         return specs
@@ -308,7 +313,7 @@ class FirewallController:
             os.chmod(self._backup_dir, 0o755)
             data = {
                 "applied_at": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
-                "iface": self._iface,
+                "interfaces": self._interfaces,
                 "allowed_exceptions": self._allowed_exceptions,
                 "rule_specs": rule_specs,
                 "original_output_policy": original_policy,
