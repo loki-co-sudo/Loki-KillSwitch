@@ -7,7 +7,18 @@ if [[ $EUID -ne 0 ]]; then
   exit 1
 fi
 
-loki-killswitch uninstall-service 2>/dev/null || true
+# install.shと同じ理由(sudoのsecure_pathにpipのインストール先が無い環境がある)で
+# 絶対パスを解決してから呼ぶ。ここを黙って失敗させる(2>/dev/null || true)と、
+# ユニットファイルが登録されたまま/usr/local/bin/loki-killswitchだけが
+# 消えることになり、Restart=alwaysが実行不能なユニットを再起動し続ける
+# (武装状態のままアンインストールした場合は復旧手段も失われる)。
+KS_BIN="$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts"))')/loki-killswitch"
+if [[ -x "$KS_BIN" ]]; then
+  "$KS_BIN" uninstall-service
+else
+  echo "警告: $KS_BIN が見つからないため、systemdサービスの登録解除をスキップしました。" >&2
+  echo "      手動で 'systemctl disable --now loki-killswitch' 等を実行してください。" >&2
+fi
 
 rm -f /usr/share/icons/hicolor/scalable/apps/loki-killswitch*.svg
 gtk-update-icon-cache /usr/share/icons/hicolor >/dev/null 2>&1 || true

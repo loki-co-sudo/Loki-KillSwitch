@@ -23,8 +23,19 @@ fi
 echo "== Python パッケージのインストール =="
 python3 -m pip install --break-system-packages -e "$PROJECT_ROOT"
 
+# 環境によっては sudo の secure_path に /usr/local/bin が含まれず、
+# PATH 経由の `loki-killswitch` 呼び出しが command not found (exit 127) になり、
+# set -euo pipefail の下でここから先(設定作成・サービス登録・アイコン登録)が
+# 実行されないまま黙って止まってしまう。pip のインストール先を sysconfig から
+# 直接解決し、絶対パスで呼び出す(Loki Protectionのinstall.shと同じ対策)。
+KS_BIN="$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts"))')/loki-killswitch"
+if [[ ! -x "$KS_BIN" ]]; then
+  echo "エラー: $KS_BIN が見つかりません(pip install に失敗している可能性があります)" >&2
+  exit 1
+fi
+
 echo "== 設定ファイルの作成 =="
-loki-killswitch init-config
+"$KS_BIN" init-config
 
 echo ""
 echo "重要: /etc/loki-killswitch/config.json の vpn.interface と vpn.allowed_exceptions"
@@ -33,7 +44,7 @@ echo "  sudo loki-killswitch run --dry-run"
 echo ""
 
 echo "== systemd サービスの登録 =="
-loki-killswitch install-service
+"$KS_BIN" install-service
 
 echo "== GUIトレイのアイコン・ランチャー登録 =="
 ICON_DIR="/usr/share/icons/hicolor/scalable/apps"
