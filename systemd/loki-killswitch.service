@@ -21,10 +21,17 @@ NoNewPrivileges=true
 # 各設定の詳細な設計判断の理由はそちらのコメントを参照)。
 ProtectSystem=full
 ProtectHome=read-only
-# ProtectSystem=fullは/etcを読み取り専用にするため、markerファイル
-# (/etc/loki-killswitch/lockdown-state/armed.json)・pid_file・設定ファイルへの
-# 書き込みに/etc/loki-killswitch配下だけ明示的に許可する。
-ReadWritePaths=/etc/loki-killswitch
+# ProtectSystem=fullは/etcを読み取り専用にする(子プロセスにも継承される)。
+# markerファイル(/etc/loki-killswitch/lockdown-state/armed.json)・pid_file・
+# 設定ファイルへの書き込みに/etc/loki-killswitch配下を許可するのに加え、
+# **本体の遮断/解除機構であるufwコマンド自体が書き込むファイル**
+# (/etc/ufw/user.rules, /etc/ufw/user6.rules = ルール追加/削除、
+# /etc/default/ufw = `ufw default deny/allow outgoing`によるデフォルトポリシー変更)
+# も明示的に許可しないと、武装コマンドが全てEROFSで失敗し、
+# ハードニングを追加しただけでキルスイッチ本体が機能しなくなる
+# (python3 -c "import ufw.backend_iptables" のfiles辞書で確認済み)。
+# "-"接頭辞: ufw未インストール環境でも起動失敗にしない。
+ReadWritePaths=/etc/loki-killswitch -/etc/ufw -/etc/default/ufw
 ProtectKernelModules=true
 ProtectKernelTunables=true
 ProtectKernelLogs=true

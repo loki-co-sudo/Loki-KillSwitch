@@ -104,8 +104,12 @@ Phase 0を参照)。
     `scripts/install.sh`/`scripts/uninstall.sh`もこれを呼ぶ1つの経路に統一した。
   - ユニットはLoki Protectionのハードニング方針を踏襲(`ProtectSystem=full`・
     `ProtectHome=read-only`・`UMask=0077`等)。`ProtectSystem=full`で`/etc`が
-    読み取り専用になるため、`ReadWritePaths=/etc/loki-killswitch`でmarker/設定/pid_file
-    への書き込みだけ明示的に許可する。
+    読み取り専用になる(子プロセスにも継承される)ため、`ReadWritePaths`で
+    marker/設定/pid_fileの書き込み先(`/etc/loki-killswitch`)に加え、
+    **武装/解除の実体であるufwコマンド自身が書き込むファイル**
+    (`/etc/ufw/user.rules`・`user6.rules`・`/etc/default/ufw`)も明示的に
+    許可している。ここを漏らすと、ハードニングを追加しただけでキルスイッチの
+    武装コマンドが全てEROFSで失敗し、本体が機能しなくなる。
   - `Restart=always`・`RestartSec=5`。**`Type=notify`+`WatchdogSec`によるsd_notify統合は
     見送った**(デーモンは起動直後に必ずVPN状態を再評価するため、単純な再起動だけでも
     「遮断状態のままプロセスが死んで再起動までネット全断が続く」事故は起きないため)。
