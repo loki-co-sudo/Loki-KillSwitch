@@ -6,3 +6,6 @@ build/
 dist/
 *.log
 .venv/
+
+# 実機固有の導入状況メモ(git管理外)。docs/DEPLOY_STATUS.local.md参照。
+*.local.md
