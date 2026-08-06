@@ -27,7 +27,8 @@ rm -f /etc/xdg/autostart/loki-killswitch-tray.desktop
 
 TARGET_USER="${SUDO_USER:-$(id -un)}"
 TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
-rm -f "$TARGET_HOME/Desktop/loki-killswitch-tray.desktop"
+DESKTOP_DIR="$(sudo -u "$TARGET_USER" xdg-user-dir DESKTOP 2>/dev/null || echo "$TARGET_HOME/Desktop")"
+rm -f "$DESKTOP_DIR/loki-killswitch-tray.desktop"
 
 python3 -m pip uninstall --break-system-packages -y loki-killswitch || true
 
