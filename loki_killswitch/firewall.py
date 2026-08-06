@@ -196,26 +196,87 @@ class FirewallController:
 
         デーモンがmarker書き込み前にクラッシュした場合、タグ付きルールと
         デフォルトポリシーの変更だけが残り、`release_lockdown`はmarkerが無いため
-        何もしない。その場合に、現在のconfigから導ける決定的なルール集合
-        (lo・VPNインターフェース・allowed_exceptions)を削除し、デフォルト
-        outboundポリシーを`allow`へ戻す(元の値はmarkerが無いため分からないため、
-        UFWの標準既定値へフォールバックする。ログに明示する)。
+        何もしない。
+
+        以前は現在のconfigから`_build_allow_rule_specs()`で逆算したルール仕様を
+        削除していたが、これは「武装した時点のconfig」と「復旧を実行する時点の
+        config」が同じであることが前提になっており、その間にconfig(例:
+        `vpn.interfaces`)を編集すると、実際にufwへ入っているのに削除対象から
+        漏れるタグ付きルールが発生しうる(advisor指摘、2026-08-07)。そのため
+        現在は`_delete_by_tag()`で実際の`ufw status numbered`出力を数え上げ、
+        `RULE_COMMENT_TAG`が付いたルールをそのまま(configの内容に関係なく)
+        削除する。デフォルトoutboundポリシーは元の値がmarker無しでは分からない
+        ため、UFWの標準既定値`allow`へフォールバックする(ログに明示する)。
         """
         self._log_warning(
-            "markerファイルが無いため、現在の設定から推測した決定的なルール集合を"
-            "削除するベストエフォート復旧を行います(デフォルトoutboundポリシーは"
-            "元の値が不明なため 'allow' へ戻します)。"
+            "markerファイルが無いため、現在ufwに入っているタグ付き"
+            f"({RULE_COMMENT_TAG})ルールを直接削除するベストエフォート復旧を"
+            "行います(デフォルトoutboundポリシーは元の値が不明なため "
+            "'allow' へ戻します)。"
         )
-        rule_specs = self._build_allow_rule_specs()
-        cmds: list[str] = []
-        ok = True
-        for spec in rule_specs:
-            delete_spec = ["delete", *spec]
-            ok = self._run(delete_spec) and ok
-            cmds.append(self._format_cmd(delete_spec))
+        cmds, ok = self._delete_by_tag()
+        if not cmds:
+            # タグ付きルールが1つも無い=復旧すべき武装痕跡が無い状態
+            # (advisor指摘、2026-08-07: 武装されていない健全な状態で
+            # restore-firewallを念のため実行しただけのケースを含む)。
+            # ここでデフォルトポリシーを'allow'へ変更すると、Loki Protectionの
+            # default-deny-egressやユーザー自身が設定したポリシーを不必要に
+            # 緩めてしまうため、ポリシー変更は行わない。
+            self._log_info(
+                f"タグ({RULE_COMMENT_TAG})付きルールが見つからなかったため、"
+                "デフォルトoutboundポリシーは変更しません。"
+            )
+            return cmds, ok
         restore_spec = ["default", "allow", "outgoing"]
         ok = self._run(restore_spec) and ok
         cmds.append(self._format_cmd(restore_spec))
+        return cmds, ok
+
+    def _delete_by_tag(self) -> tuple[list[str], bool]:
+        """`ufw status numbered`を読み取り、`RULE_COMMENT_TAG`が付いた行を
+        番号ベースで削除する(marker不在時の`force_release_without_marker`専用)。
+
+        configから逆算した仕様と実際のルールがズレていても確実に削除できるよう、
+        「今ufwに実在するタグ付きルール」だけを対象にする。番号は削除するたびに
+        後続のルールがズレるため、必ず大きい番号から順に処理する。
+
+        `status numbered`の問い合わせ自体は読み取り専用のため、`is_active()`と
+        同様に`dry_run`でも実行する(そうしないとプレビューが実態と無関係な
+        config逆算値になってしまうため)。実際に消えるのは`self._run()`が
+        `dry_run=True`のとき内部でスキップする`delete`コマンドのみで、
+        このメソッド自体が状態を変更することは無い。
+        """
+        try:
+            result = subprocess.run(
+                self._build_cmd(["status", "numbered"]),
+                check=False,
+                timeout=10,
+                capture_output=True,
+                text=True,
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            self._log_warning(f"ufw status numbered の実行に失敗しました: {exc}")
+            return [], False
+        if result.returncode != 0:
+            self._log_warning(
+                "ufw status numbered の取得に失敗したため、タグ付きルールの削除をスキップしました。"
+            )
+            return [], False
+
+        numbers: list[int] = []
+        for line in result.stdout.splitlines():
+            if RULE_COMMENT_TAG not in line:
+                continue
+            match = re.match(r"\[\s*(\d+)\]", line)
+            if match:
+                numbers.append(int(match.group(1)))
+
+        cmds: list[str] = []
+        ok = True
+        for number in sorted(numbers, reverse=True):
+            delete_spec = ["--force", "delete", str(number)]
+            ok = self._run(delete_spec) and ok
+            cmds.append(self._format_cmd(delete_spec))
         return cmds, ok
 
     # -- ルール構築 -----------------------------------------------------

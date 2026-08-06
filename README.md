@@ -89,8 +89,15 @@ Phase 0を参照)。
   - CLI: `loki-killswitch status`(root権限不要。markerファイルと`/sys/class/net`の
     読み取りだけで完結し、GUIトレイも同じ情報源を使う)、`loki-killswitch disarm`
     (強制解除)、`loki-killswitch restore-firewall`(異常終了後の手動復旧。
-    markerが残っていればdisarmと同じ経路、markerが無い場合は現在の設定から
-    推測した決定的なルール集合を削除するベストエフォート復旧を行う)を実装。
+    markerが残っていればdisarmと同じ経路、markerが無い場合は`ufw status
+    numbered`の実ルールを直接数え上げ、`loki-killswitch`タグが付いたものを
+    番号ベースで削除するベストエフォート復旧を行う。以前はconfigの現在値から
+    逆算した仕様を削除していたが、武装した時点と復旧を実行する時点で
+    `vpn.interfaces`の設定が変わっているとルールを消し漏らす欠陥があったため、
+    2026-08-07に実ルール数え上げ方式へ修正した。またタグ付きルールが1つも
+    見つからない場合(=復旧すべき武装痕跡が無い健全な状態)は、デフォルト
+    outboundポリシーも変更しない(念のためrestore-firewallを実行しただけで
+    Loki Protection等が設定した既存のポリシーを緩めてしまわないため))を実装。
   - **既知の限界**: 武装は新規のoutbound接続を遮断するが、武装前から確立済みの
     接続(ESTABLISHED)そのものを強制切断するわけではない。切断すべき既存接続を
     能動的に殺す機能は現時点では実装していない。

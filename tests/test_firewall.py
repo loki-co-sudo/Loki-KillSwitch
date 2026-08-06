@@ -7,9 +7,14 @@ from unittest.mock import patch
 from loki_killswitch.firewall import RULE_COMMENT_TAG, FirewallController
 
 
-def _fake_run_factory(active=True, default_outgoing="allow", fail_args=None):
-    """subprocess.run の差し替え用。ufw_path付き引数リストを見て応答を組み立てる。"""
+def _fake_run_factory(active=True, default_outgoing="allow", fail_args=None, numbered_rules=None):
+    """subprocess.run の差し替え用。ufw_path付き引数リストを見て応答を組み立てる。
+
+    numbered_rules: `ufw status numbered` の応答として返す行のリスト
+    (`_delete_by_tag`のテスト用。省略時はタグ付きルールが無いものとして扱う)。
+    """
     fail_args = fail_args or []
+    numbered_rules = numbered_rules or []
 
     class _Result:
         def __init__(self, returncode=0, stdout="", stderr=""):
@@ -21,6 +26,9 @@ def _fake_run_factory(active=True, default_outgoing="allow", fail_args=None):
         args = cmd[1:] if cmd and cmd[0] in ("ufw", "sudo") else cmd
         if args and args[0] == "sudo":
             args = args[1:]
+        if "status" in args and "numbered" in args:
+            body = "\n".join(numbered_rules)
+            return _Result(0, f"Status: active\n\n{body}\n" if body else "Status: active\n\n")
         if "status" in args and "verbose" in args:
             status_line = "Status: active" if active else "Status: inactive"
             return _Result(0, f"{status_line}\nDefault: deny (incoming), {default_outgoing} (outgoing)\n")
@@ -188,6 +196,88 @@ class FirewallControllerTest(unittest.TestCase):
 
         self.assertEqual(len(add_allow_specs), 5 * 3)  # lo・wg0・8.8.8.8 の3ルール x 5サイクル
         self.assertEqual(sorted(add_allow_specs), sorted(delete_allow_specs))
+
+    def test_force_release_deletes_by_tag_even_when_config_interfaces_changed(self):
+        """advisor指摘(2026-08-07): 武装した時点のconfigと、markerが無い状態で
+        `restore-firewall`を実行する時点のconfigがズレていると、旧実装
+        (configから逆算した仕様だけを削除)では実際にufwへ入っているタグ付き
+        ルールを消し漏らす。`wg0`と`tun0`両方で武装した後、configから`tun0`が
+        消えた状態で`force_release_without_marker`を呼んでも、`ufw status
+        numbered`の実ルール(タグ`loki-killswitch`付き)をそのまま数え上げて
+        両方削除できることを固定化する。
+        """
+        numbered_rules = [
+            "[ 1] Anywhere on lo                ALLOW OUT   Anywhere              # loki-killswitch",
+            "[ 2] Anywhere on wg0                ALLOW OUT   Anywhere              # loki-killswitch",
+            "[ 3] Anywhere on tun0               ALLOW OUT   Anywhere              # loki-killswitch",
+        ]
+        # 武装時はwg0・tun0の両方があったが、復旧時にはconfigからtun0が消えている
+        # (=configから逆算する旧方式ではtun0のallowルールを消し漏らすシナリオ)。
+        controller = FirewallController(
+            interfaces=["wg0"],
+            backup_dir=self.backup_dir,
+            loki_protection_marker_path=self.missing_loki_protection_marker,
+        )
+        self.assertFalse(controller.is_armed())
+
+        with patch(
+            "loki_killswitch.firewall.subprocess.run",
+            side_effect=_fake_run_factory(numbered_rules=numbered_rules),
+        ) as mock_run:
+            cmds, ok = controller.force_release_without_marker()
+
+        self.assertTrue(ok)
+        # 番号は大きい方から削除する(小さい番号から消すと後続の番号がズレるため)。
+        delete_calls = [
+            call.args[0] for call in mock_run.call_args_list if "delete" in call.args[0]
+        ]
+        self.assertEqual(len(delete_calls), 3)
+        numbers_deleted = [c[c.index("delete") + 1] for c in delete_calls]
+        self.assertEqual(numbers_deleted, ["3", "2", "1"])
+        self.assertTrue(all("--force" in c for c in delete_calls))
+        self.assertTrue(any("default allow outgoing" in c for c in cmds))
+
+    def test_force_release_dry_run_queries_status_but_never_deletes(self):
+        # status numbered は読み取り専用のため is_active() と同様に dry_run でも
+        # 実行する(そうしないとプレビューが実態と無関係な値になるため)。
+        # 一方、実際のdeleteコマンドは self._run() が dry_run 時にスキップするため
+        # subprocess.run は「status numbered」の1回しか呼ばれない。
+        numbered_rules = [
+            "[ 1] Anywhere on wg0                ALLOW OUT   Anywhere              # loki-killswitch",
+        ]
+        controller = FirewallController(
+            interfaces=["wg0"],
+            dry_run=True,
+            backup_dir=self.backup_dir,
+            loki_protection_marker_path=self.missing_loki_protection_marker,
+        )
+        with patch(
+            "loki_killswitch.firewall.subprocess.run",
+            side_effect=_fake_run_factory(numbered_rules=numbered_rules),
+        ) as mock_run:
+            cmds, ok = controller.force_release_without_marker()
+        self.assertEqual(mock_run.call_count, 1)
+        self.assertTrue(ok)
+        self.assertTrue(any("--force" in c and "delete 1" in c for c in cmds))
+        self.assertTrue(any("default allow outgoing" in c for c in cmds))
+
+    def test_force_release_does_not_touch_policy_when_no_tagged_rules_exist(self):
+        # advisor指摘(2026-08-07): 武装痕跡が無い健全な状態で restore-firewall を
+        # 念のため実行しても、デフォルトoutboundポリシーを変更してはならない
+        # (Loki Protectionのdefault-deny-egressや、ユーザー自身が設定した
+        # ポリシーを不必要に緩めてしまうため)。
+        controller = FirewallController(
+            interfaces=["wg0"],
+            backup_dir=self.backup_dir,
+            loki_protection_marker_path=self.missing_loki_protection_marker,
+        )
+        with patch(
+            "loki_killswitch.firewall.subprocess.run",
+            side_effect=_fake_run_factory(numbered_rules=[]),
+        ):
+            cmds, ok = controller.force_release_without_marker()
+        self.assertTrue(ok)
+        self.assertEqual(cmds, [])
 
 
 if __name__ == "__main__":

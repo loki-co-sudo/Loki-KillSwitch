@@ -148,6 +148,57 @@ comment loki-killswitch`が実際にルールへマッチして削除できる�
 `sudo loki-killswitch run --dry-run`で適用予定コマンドを確認し、
 その後に実際の`sudo systemctl start loki-killswitch`を試すこと。
 
+## バグ修正(2026-08-07、advisor指摘によるPhase3/4完了後レビュー)
+
+### `restore-firewall`のmarker無し復旧が、config変更後に実ルールを消し漏らす欠陥
+
+`FirewallController.force_release_without_marker()`は、以前は現在の
+`config.json`から`_build_allow_rule_specs()`で逆算したルール仕様を`ufw
+delete <仕様>`していた。これは「武装した時点のconfig」と「`restore-firewall`
+を実行する時点のconfig」が同じであることが前提になっていた。
+
+具体的な事故シナリオ: `vpn.interfaces: ["wg0", "tun0"]`で武装中にデーモンが
+marker書き込み前にクラッシュし、その後ユーザーが(何らかの理由で)
+configを`["wg0"]`に編集してから`restore-firewall`を実行すると、
+`allow out on tun0 comment loki-killswitch`ルールが逆算対象から漏れ、
+ufwに永久に残ってしまう(タグは付いているが、それを掃除する手段が
+無くなる)。
+
+修正: `_delete_by_tag()`を新設し、`ufw status numbered`の実ルールをそのまま
+数え上げて`loki-killswitch`タグが付いた行を(configの内容に関係なく)
+番号ベースで削除するようにした。番号は削除するたびに後続がズレるため、
+必ず大きい番号から順に処理する。`ufw delete <番号>`は(仕様ベースの
+`ufw delete <ルール仕様>`と異なり)デフォルトで確認プロンプトを出すため、
+`--force`を付与する(`ufw.frontend.UFWFrontend.delete_rule`のソースコードで
+確認済み)。
+
+`status numbered`の問い合わせ自体は読み取り専用のため、`is_active()`と同様に
+`dry_run=True`でも実行する(そうしないとプレビューが実態と無関係なconfig
+逆算値になってしまうため)。実際に消えるのは`self._run()`が`dry_run=True`の
+とき内部でスキップする`delete`コマンドのみで、問い合わせ自体は状態を変更しない。
+
+**2件目の修正(同日、advisorの再レビューで追加指摘)**: 武装されていない
+健全な状態で`restore-firewall`を念のため実行しただけのケースでも、旧実装は
+`_delete_by_tag()`が0件しか消さなかった場合でも無条件で
+`ufw default allow outgoing`を実行していた。これはLoki Protectionの
+default-deny-egressやユーザー自身が設定した既存のポリシーを不必要に緩めて
+しまう。修正: `_delete_by_tag()`が返した`cmds`が空(=タグ付きルールが
+1つも無い=復旧すべき武装痕跡が無い)のときは、デフォルトポリシーの変更自体を
+スキップするようにした。
+
+回帰テスト: `tests/test_firewall.py::FirewallControllerTest::
+test_force_release_deletes_by_tag_even_when_config_interfaces_changed`
+(configからtun0が消えた状態でもwg0/tun0両方のタグ付きルールを削除できることを固定化)、
+`test_force_release_dry_run_queries_status_but_never_deletes`
+(dry_runでもstatus numberedは呼ぶが実削除コマンドは発行しないことを固定化)、
+`test_force_release_does_not_touch_policy_when_no_tagged_rules_exist`
+(タグ付きルールが0件のときデフォルトポリシーへ触らないことを固定化)。
+
+**未検証の前提(次回実機検証時に確認すること)**: `ufw status numbered`の
+出力パース(`_delete_by_tag`)は、タグ(コメント)が番号`[ N]`と同じ行に
+乗っていることを前提にしている。非常に長いルール行でufwが折り返し表示する
+ケースがあるかどうかはsudo権限が無い本セッションでは確認できていない。
+
 ## 未決定事項(実装前に判断が必要)
 
 - 対応するVPN実装(WireGuard/OpenVPN)によってインターフェース名の慣習が異なる
