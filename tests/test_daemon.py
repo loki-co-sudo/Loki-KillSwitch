@@ -161,6 +161,64 @@ class KillSwitchDaemonLifecycleTest(DaemonTestBase):
             daemon._on_vpn_change(False, "down")
         self.assertFalse(daemon._firewall.is_armed())
 
+    def test_momentary_vpn_blip_arms_then_self_heals(self):
+        """docs/ROADMAP.md Phase 4 T4-1(誤検知・誤動作の回帰スイート)。
+
+        ROADMAP原文は「VPNの一瞬の瞬断(数百ms)で誤ってキルスイッチが作動しない」
+        ことを求めているが、T1-1で意図的に選んだ非対称デバウンス
+        (down_confirm_samples=既定1=即時武装)の下では、瞬断でも実際にサンプル
+        された時点で一瞬武装しうる。これは「切断の見逃し」という最悪の事故を
+        避けるための設計判断であり、down側を遅らせて瞬断を無視する方向の
+        「修正」はしない(docs/HANDOFF.md参照)。
+        このテストが固定化するのは、ROADMAPの実質的な意図である
+        「瞬断で武装しっぱなしにならず自己回復する」こと。
+        """
+        self._set_iface_state("wg0", "up")
+        with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory()):
+            daemon = KillSwitchDaemon(self._config(), dry_run=False, sys_class_net=self.sys_class_net)
+            daemon._monitor.start()
+            time.sleep(0.05)
+            self.assertFalse(daemon._firewall.is_armed())
+
+            # 瞬断: 一瞬downにする(down_confirm_samples=1なので即座に武装する)
+            self._set_iface_state("wg0", "down")
+            time.sleep(0.05)
+            self.assertTrue(daemon._firewall.is_armed())
+
+            # 即座に復旧: up_confirm_samples(既定3)分の連続UPで自己回復する
+            self._set_iface_state("wg0", "up")
+            time.sleep(0.15)
+            self.assertFalse(daemon._firewall.is_armed())
+
+            daemon._stop_event.set()
+            daemon._monitor.join(timeout=1)
+
+    def test_rapid_flapping_does_not_reapply_or_duplicate_rules(self):
+        """docs/ROADMAP.md Phase 4 T4-1。フラッピング中に武装済みのまま何度
+        down判定が続いても、apply_lockdownが再実行されない(=UFWルールが
+        増殖しない)ことを固定化する回帰テスト。
+        """
+        self._set_iface_state("wg0", "down")
+        with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory()) as mock_run:
+            daemon = KillSwitchDaemon(self._config(), dry_run=False, sys_class_net=self.sys_class_net)
+            daemon._monitor.start()
+            time.sleep(0.05)
+            self.assertTrue(daemon._firewall.is_armed())
+            call_count_after_arm = mock_run.call_count
+
+            # up確認カウンタが毎回リセットされる程度の短い上下動(再接続は確定しない)
+            for _ in range(5):
+                self._set_iface_state("wg0", "up")
+                time.sleep(0.02)
+                self._set_iface_state("wg0", "down")
+                time.sleep(0.02)
+
+            self.assertTrue(daemon._firewall.is_armed())
+            self.assertEqual(mock_run.call_count, call_count_after_arm)
+
+            daemon._stop_event.set()
+            daemon._monitor.join(timeout=1)
+
     def test_stop_only_releases_lockdown_armed_by_this_instance(self):
         # 他インスタンス(または手動操作)が作ったmarkerを、無関係なstop()が
         # 誤って解除してしまわないことを確認する。

@@ -170,6 +170,20 @@ Phase 0を参照)。
     `/etc/xdg/autostart/`(次回ログインから自動起動)の両方に配置する。
   - GUI関連の依存(PyGObject)は`pyproject.toml`の`[project.optional-dependencies] gui`に
     分離し、デーモン本体・CLIには一切影響しない。
+- [x] Phase 4 T4-1 誤検知・誤動作の回帰スイート(`tests/test_firewall.py`, `tests/test_daemon.py`)
+  - **ROADMAP原文からの解釈の記録**: ROADMAPは「瞬断でキルスイッチが誤って作動しない」
+    ことを求めているが、T1-1で選んだ非対称デバウンス(`down_confirm_samples`既定1=
+    即時武装)の下では、瞬断が実際にサンプルされた場合は一瞬武装しうる
+    (切断の見逃しを最悪の事故とみなし優先する設計、docs/HANDOFF.md参照)。
+    そのため本タスクでは、ROADMAPの実質的な意図である**「瞬断で武装しっぱなしに
+    ならず自己回復する」こと**を固定化するテストとして実装した
+    (`test_momentary_vpn_blip_arms_then_self_heals`)。down側の debounce を
+    遅らせて瞬断自体を無視する方向の変更はしていない。
+  - フラッピング中に既に武装済みの状態へ`apply_lockdown`を再実行しない
+    (=UFWコマンドが増えない)ことを固定化(`test_rapid_flapping_does_not_reapply_or_duplicate_rules`)。
+  - 武装→解除をN回繰り返しても、追加したallowルールと削除したallowルールの
+    数・内容が一致する(=ルールが増殖しない)ことを固定化
+    (`test_repeated_arm_disarm_cycles_do_not_leak_rules`)。
 
 ## 技術スタック(方針)
 

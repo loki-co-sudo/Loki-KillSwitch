@@ -50,7 +50,13 @@ class StatusToDisplayTest(unittest.TestCase):
 
 class RunPrivilegedCommandTest(unittest.TestCase):
     def test_returns_error_when_cli_not_found(self):
-        ok, message = run_privileged_command("disarm", cli_path=None)
+        # cli_path=Noneは「未解決なのでfind_cli_path()に任せる」の意味なので、
+        # 実機にloki-killswitchが実際にインストールされていると誤って見つかって
+        # しまう(このリポジトリ自身が実機にインストール済みになったことで顕在化した
+        # テストの不備)。「本当に見つからない」場合を明示的に固定するため、
+        # find_cli_path自体をNoneに差し替える。
+        with patch("loki_killswitch.tray_app.find_cli_path", return_value=None):
+            ok, message = run_privileged_command("disarm", cli_path=None)
         self.assertFalse(ok)
         self.assertTrue(message)
 

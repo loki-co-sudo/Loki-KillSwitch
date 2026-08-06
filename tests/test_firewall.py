@@ -156,6 +156,39 @@ class FirewallControllerTest(unittest.TestCase):
         self.assertEqual(len(proto_cmds), 1)
         self.assertIn("proto udp", proto_cmds[0])
 
+    def test_repeated_arm_disarm_cycles_do_not_leak_rules(self):
+        """docs/ROADMAP.md Phase 4 T4-1: 停止→起動(武装→解除)を繰り返しても
+        UFWルールが増殖しない(冪等性)ことを固定化する回帰テスト。
+
+        モックはUFWの実ルールテーブルを再現しないため、「テーブルが増えない」こと
+        自体は直接見られない。代わりに、武装で追加したallowルールの数と、解除で
+        発行したdeleteルールの数(=中身も含めて)が全サイクルにわたって一致することを
+        確認する。もしrelease_lockdownがある回だけ削除を取りこぼす/多重発行する
+        バグが混入すれば、このassertが失敗する。
+        """
+        controller = self._make_controller(allowed_exceptions=["8.8.8.8"])
+        with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory()) as mock_run:
+            for _ in range(5):
+                controller.apply_lockdown()
+                self.assertTrue(controller.is_armed())
+                controller.release_lockdown()
+                self.assertFalse(controller.is_armed())
+
+        add_allow_specs = []
+        delete_allow_specs = []
+        for call in mock_run.call_args_list:
+            cmd = [a for a in call.args[0] if a != "sudo"]
+            rest = cmd[1:]  # "ufw"を除く
+            if not rest:
+                continue
+            if rest[0] == "delete":
+                delete_allow_specs.append(tuple(rest[1:]))
+            elif rest[0] == "allow":
+                add_allow_specs.append(tuple(rest))
+
+        self.assertEqual(len(add_allow_specs), 5 * 3)  # lo・wg0・8.8.8.8 の3ルール x 5サイクル
+        self.assertEqual(sorted(add_allow_specs), sorted(delete_allow_specs))
+
 
 if __name__ == "__main__":
     unittest.main()
