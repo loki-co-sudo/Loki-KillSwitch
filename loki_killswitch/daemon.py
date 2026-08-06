@@ -150,6 +150,12 @@ class KillSwitchDaemon:
         try:
             pid_path.parent.mkdir(parents=True, exist_ok=True)
             pid_path.write_text(str(os.getpid()), encoding="utf-8")
+            # systemdユニットのUMask=0077下では既定0600(root専有)になり、
+            # 非rootで動くGUIトレイのget_status()がPermissionError(OSErrorの
+            # サブクラス)を握りつぶして「デーモンが動いていない」と誤判定し、
+            # 常に危険状態(赤)を表示し続けてしまう。markerファイルと同じ理由で
+            # 明示的に世界読み取り可能にする(pid番号自体は機密情報ではない)。
+            os.chmod(pid_path, 0o644)
         except OSError as exc:
             self._log_warning(f"PIDファイルを書き込めません: {pid_path} ({exc})")
 

@@ -195,7 +195,7 @@ sudo bash scripts/install.sh
 ```bash
 # /etc/loki-killswitch/config.json を編集し、vpn.interfaceとvpn.allowed_exceptions
 # (VPNサーバのエンドポイントを必ず含める)を設定してから:
-sudo loki-killswitch status              # 現在のVPN/キルスイッチ状態を確認
+loki-killswitch status                   # 現在のVPN/キルスイッチ状態を確認(root不要)
 sudo loki-killswitch run --dry-run       # まずdry-runで動作を確認(実際にはufwを変更しない)
 sudo systemctl start loki-killswitch     # 常駐起動(以降は自動再起動・自動復帰)
 ```

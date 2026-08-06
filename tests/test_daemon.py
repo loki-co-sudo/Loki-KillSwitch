@@ -112,6 +112,20 @@ class KillSwitchDaemonLifecycleTest(DaemonTestBase):
         self.assertFalse(daemon._firewall.is_armed())
         self.assertFalse(self.pid_file.exists())
 
+    def test_pid_file_is_world_readable(self):
+        # GUIトレイは非root権限で動き、get_status()がpid_fileを読んで
+        # daemon_runningを判定する。UMask=0077下(systemdユニット)では既定0600に
+        # なってしまい、PermissionErrorをOSErrorとして握りつぶして常に
+        # 「デーモンが動いていない」(危険/赤)と誤判定するため、明示的に
+        # 0644であることを固定するリグレッションテスト。
+        self._set_iface_state("wg0", "down")
+        with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory()):
+            daemon = KillSwitchDaemon(self._config(), dry_run=False, sys_class_net=self.sys_class_net)
+            daemon._write_pid_file()
+            mode = self.pid_file.stat().st_mode & 0o777
+            self.assertEqual(mode, 0o644)
+            daemon._remove_pid_file()
+
     def test_startup_releases_stale_marker_when_vpn_already_up(self):
         self._set_iface_state("wg0", "up")
         with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory()):
