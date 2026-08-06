@@ -4,6 +4,7 @@
   "pid_file": "/run/loki-killswitch.pid",
   "vpn": {
     "interface": "wg0",
+    "_comment_allowed_exceptions": "VPNサーバのエンドポイント(例: 203.0.113.10:51820/udp)を必ず含めること。含めないと再接続がブロックされます。",
     "allowed_exceptions": []
   },
   "notification": {
