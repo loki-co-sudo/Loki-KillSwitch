@@ -113,7 +113,33 @@ Phase 0を参照)。
   - `Restart=always`・`RestartSec=5`。**`Type=notify`+`WatchdogSec`によるsd_notify統合は
     見送った**(デーモンは起動直後に必ずVPN状態を再評価するため、単純な再起動だけでも
     「遮断状態のままプロセスが死んで再起動までネット全断が続く」事故は起きないため)。
-- [ ] T2-3 デスクトップ通知 — 未着手
+- [x] T2-3 デスクトップ通知(`loki_killswitch/notify.py`)
+  - Loki Protectionの`alerting.py`と同じ経路(`loginctl`でアクティブなグラフィカル
+    セッションを見つけ、`runuser`経由で`notify-send`を実行)を移植した。
+  - 通知するのは「実際に何かが起きたとき」だけ: VPN切断を検知して武装した時
+    (critical)、および(武装されていた状態から)VPN復旧を検知して解除した時(normal)。
+    平常時の起動(元々未武装)では通知しない。
+  - `config.json`の`notification.enabled`で無効化できる。
+  - systemdユニットに`runuser`実行に必要な`CAP_SETUID`/`CAP_SETGID`/
+    `CAP_AUDIT_WRITE`(`AmbientCapabilities`含む)と`ReadWritePaths=-/run/user`
+    (`ProtectHome=read-only`下でもDBusソケットへ接続できるようにする)を追加した。
+  - **既知の挙動**: デーモン稼働中にVPNが切断されたままの状態で`disarm`
+    (CLIまたは将来のGUI)を実行すると、そのVPN切断状態が続く限り自動での
+    再武装は発生しない(次にVPN状態が変化する、またはデーモンを再起動するまで)。
+    これは意図的な仕様(手動解除は明示的な意思表示として扱う)だが、
+    `disarm`実行後は`status`で状態を確認する運用を推奨する。
+  - `get_status()`(=`loki-killswitch status`、将来のGUIトレイの情報源でもある)に
+    `daemon_running`(pid_fileが指すプロセスが実際に生きているか)を追加した。
+    `armed`と`vpn_connected`は独立した値なので、組み合わせて解釈する必要がある:
+
+    | VPN | armed | 意味 | 危険度 |
+    |---|---|---|---|
+    | 接続中 | 解除済み | 正常に保護されている | 安全 |
+    | 切断 | 武装中 | 切断を検知して通信を遮断した(正常動作) | 想定内 |
+    | 切断 | 解除済み | **VPNが切れているのに通信も遮断されていない** | **最も危険**(手動disarm後にVPNが復旧していない、または監視デーモン自体が動いていない) |
+    | (`daemon_running`が偽) | - | 監視デーモンが動いていない(何も守られていない) | 危険 |
+
+    `loki-killswitch status`は上記「最も危険」のケースを検知すると警告を表示する。
 - [ ] GUI(トレイアプリ) — 未着手
 
 ## 技術スタック(方針)

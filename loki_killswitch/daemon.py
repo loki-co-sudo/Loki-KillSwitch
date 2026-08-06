@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .firewall import FirewallController
+from .notify import DesktopNotifier
 from .vpn_monitor import InterfaceState, VpnMonitor, get_interface_state
 
 
@@ -57,6 +58,9 @@ class KillSwitchDaemon:
         self._monitor_started = False
 
         self._firewall = _build_firewall(config, dry_run, logger)
+        self._notifier = DesktopNotifier(
+            enabled=config.get("notification", {}).get("enabled", True), logger=logger
+        )
         vpn_cfg = config.get("vpn", {})
         self._monitor = VpnMonitor(
             vpn_cfg.get("interface", "wg0"),
@@ -75,12 +79,28 @@ class KillSwitchDaemon:
                 return
             if connected:
                 self._log_info(f"VPN接続を確認しました(state={raw_state})。ロックダウンを解除します。")
+                # is_armed()は自分がこのインスタンスで武装したかに関わらず、markerの
+                # 存在(前回異常終了で残った古いmarker含む)を見る。「本当に何か
+                # 解除された」場合にだけ通知することで、平常時の起動(元々未武装)で
+                # 毎回「解除しました」と誤解を招く通知を出さないようにする。
+                was_armed = self._firewall.is_armed()
                 self._firewall.release_lockdown()
                 self._armed_by_me = False
+                if was_armed:
+                    self._notifier.notify(
+                        "Loki KillSwitch 解除",
+                        "VPN接続を確認したため、通信の遮断を解除しました。",
+                        urgency="normal",
+                    )
             else:
                 self._log_info(f"VPN切断を検知しました(state={raw_state})。ロックダウンを適用します。")
                 self._firewall.apply_lockdown()
                 self._armed_by_me = True
+                self._notifier.notify(
+                    "⚠ Loki KillSwitch 作動",
+                    "VPN切断を検知したため、VPN以外の通信を遮断しました。",
+                    urgency="critical",
+                )
 
     def start(self, foreground: bool = True) -> None:
         self._write_pid_file()
@@ -149,12 +169,27 @@ class KillSwitchDaemon:
             self._logger.warning(msg)
 
 
+def _is_daemon_running(pid_file: str) -> bool:
+    """pid_fileに記録されたPIDのプロセスが実際に存在するかを確認する(root不要)。"""
+    try:
+        pid = int(Path(pid_file).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    return Path(f"/proc/{pid}").exists()
+
+
 def get_status(config: dict[str, Any], sys_class_net: Path = Path("/sys/class/net")) -> dict[str, Any]:
     """root権限無しで読める範囲の状態を返す。
 
-    markerファイルの存在確認と`/sys/class/net`の読み取りだけで完結し、ufwコマンドは
-    一切呼ばない。GUIトレイアプリもこの関数と全く同じ情報源(marker + operstate)を使う
+    markerファイル・pid_file・`/sys/class/net`の読み取りだけで完結し、ufwコマンドは
+    一切呼ばない。GUIトレイアプリもこの関数と全く同じ情報源を使う
     (docs/HANDOFF.md参照。専用のIPCソケットや別ステータスファイルは作らない)。
+
+    `armed`(markerの有無)と`vpn_connected`(現在のVPN状態)は独立している点に注意。
+    例えば「武装されていないのにVPNも未接続」は、ユーザーが手動でdisarmした後や
+    デーモン自体が動いていない状態でも起こりうる、本来最も危険な組み合わせ。
+    呼び出し側(CLI/GUI)は`armed`と`vpn_connected`と`daemon_running`の3つを
+    合わせて判断すること(READMEの「実装状況」に状態の一覧表がある)。
     """
     vpn_cfg = config.get("vpn", {})
     iface = vpn_cfg.get("interface", "wg0")
@@ -165,6 +200,7 @@ def get_status(config: dict[str, Any], sys_class_net: Path = Path("/sys/class/ne
         "vpn_state": raw_state,
         "vpn_connected": raw_state == InterfaceState.UP,
         "armed": firewall.is_armed(),
+        "daemon_running": _is_daemon_running(config.get("pid_file", "/run/loki-killswitch.pid")),
     }
 
 

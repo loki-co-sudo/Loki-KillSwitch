@@ -70,8 +70,16 @@ def main(argv: list[str] | None = None) -> int:
         info = get_status(config)
         armed_label = "武装中(VPN以外の通信を遮断中)" if info["armed"] else "解除済み"
         connected_label = "接続中" if info["vpn_connected"] else "未接続"
+        daemon_label = "実行中" if info["daemon_running"] else "停止中"
         print(f"VPNインターフェース: {info['iface']} (状態: {info['vpn_state']}, {connected_label})")
         print(f"キルスイッチ: {armed_label}")
+        print(f"監視デーモン: {daemon_label}")
+        if not info["vpn_connected"] and not info["armed"]:
+            print(
+                "警告: VPNが未接続なのに通信も遮断されていません"
+                "(監視デーモンが動いていないか、手動でdisarmされた可能性があります)。",
+                file=sys.stderr,
+            )
         return 0
 
     if args.command == "disarm":

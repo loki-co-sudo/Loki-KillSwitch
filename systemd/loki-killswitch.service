@@ -32,6 +32,12 @@ ProtectHome=read-only
 # (python3 -c "import ufw.backend_iptables" のfiles辞書で確認済み)。
 # "-"接頭辞: ufw未インストール環境でも起動失敗にしない。
 ReadWritePaths=/etc/loki-killswitch -/etc/ufw -/etc/default/ufw
+# -/run/user: デスクトップ通知はログイン中ユーザーのDBusソケット
+#   (/run/user/<uid>/bus)へのconnectを必要とするが、ProtectHome=read-onlyは
+#   /run/userもread-onlyにし、read-onlyマウント上のUNIXソケットへはconnect自体が
+#   EROFSで失敗する。通知経路を生かすため/run/userだけ書き込み可で穴を開ける
+#   ("-"はログインユーザー不在等でパスが無くても起動失敗にしないため)。
+ReadWritePaths=-/run/user
 ProtectKernelModules=true
 ProtectKernelTunables=true
 ProtectKernelLogs=true
@@ -43,10 +49,19 @@ LockPersonality=true
 # しているため、このUMaskとは独立して読み取り可能になる。
 UMask=0077
 
-# ufw操作(ネットワークインターフェース制御)に必要な最小権限。
-# デスクトップ通知(runuser経由のnotify-send)に必要なCAP_SETUID/CAP_SETGID/
-# CAP_AUDIT_WRITEはT2-3で追加する。
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+# CAP_NET_ADMIN/CAP_NET_RAW: ufw操作(ネットワークインターフェース制御)に必要な最小権限。
+# CAP_SETUID/CAP_SETGID: デスクトップ通知は `runuser -u <ログインユーザー> -- notify-send`
+#   でUIDを落として実行するため、rootであってもUID/GID変更のcapabilityが
+#   BoundingSetに残っていないと通知が全て静かに失敗する。
+# CAP_AUDIT_WRITE: PAMセッション(runuserが内部で開く)が監査レコードを書くために必要
+#   (環境によっては欠けていると失敗する)。
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SETUID CAP_SETGID CAP_AUDIT_WRITE
+# 実機検証済み(Loki Protection側)の知見: CapabilityBoundingSetに含めるだけでは、
+# NoNewPrivileges=true下でfork/execされる子プロセス(runuser)がCAP_SETUID/
+# CAP_SETGIDを実際に行使できず、通知が静かに送信されなくなる。
+# AmbientCapabilitiesで明示的に有効化し、fork/exec後も実効capabilityとして
+# 子プロセスに引き継がれるようにする。
+AmbientCapabilities=CAP_SETUID CAP_SETGID CAP_AUDIT_WRITE
 
 [Install]
 WantedBy=multi-user.target

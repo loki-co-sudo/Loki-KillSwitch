@@ -44,11 +44,26 @@ class GetStatusTest(DaemonTestBase):
         self.assertEqual(info["vpn_state"], "absent")
         self.assertFalse(info["vpn_connected"])
         self.assertFalse(info["armed"])
+        self.assertFalse(info["daemon_running"])
 
     def test_reports_connected_when_interface_is_up(self):
         self._set_iface_state("wg0", "up")
         info = get_status(self._config(), sys_class_net=self.sys_class_net)
         self.assertTrue(info["vpn_connected"])
+
+    def test_reports_daemon_running_when_pid_file_points_to_live_process(self):
+        import os
+
+        self.pid_file.write_text(str(os.getpid()))
+        info = get_status(self._config(), sys_class_net=self.sys_class_net)
+        self.assertTrue(info["daemon_running"])
+
+    def test_reports_daemon_not_running_when_pid_file_points_to_dead_process(self):
+        # PID 1は通常このコンテナ/テスト環境から見えないPID空間に居ることが多いが、
+        # ここでは「まず存在しえない非常に大きいPID」を使い判定ロジックだけを検証する。
+        self.pid_file.write_text("999999")
+        info = get_status(self._config(), sys_class_net=self.sys_class_net)
+        self.assertFalse(info["daemon_running"])
 
 
 class DisarmRestoreTest(DaemonTestBase):
@@ -150,6 +165,24 @@ class KillSwitchDaemonLifecycleTest(DaemonTestBase):
             # 作ったmarkerに触れてはいけない。
             daemon.stop()
         self.assertTrue(other_firewall.is_armed())
+
+    def test_notifies_on_arm_and_on_real_release(self):
+        with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory()):
+            daemon = KillSwitchDaemon(self._config(), dry_run=False, sys_class_net=self.sys_class_net)
+            with patch.object(daemon._notifier, "notify") as mock_notify:
+                daemon._on_vpn_change(False, "down")
+                self.assertEqual(mock_notify.call_args.kwargs.get("urgency"), "critical")
+
+                mock_notify.reset_mock()
+                daemon._on_vpn_change(True, "up")
+                self.assertEqual(mock_notify.call_args.kwargs.get("urgency"), "normal")
+
+    def test_does_not_notify_release_when_nothing_was_armed(self):
+        with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory()):
+            daemon = KillSwitchDaemon(self._config(), dry_run=False, sys_class_net=self.sys_class_net)
+            with patch.object(daemon._notifier, "notify") as mock_notify:
+                daemon._on_vpn_change(True, "up")
+                mock_notify.assert_not_called()
 
     def test_stop_is_idempotent_safe_under_concurrent_release(self):
         self._set_iface_state("wg0", "down")
