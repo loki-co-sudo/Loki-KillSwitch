@@ -189,6 +189,33 @@ class FirewallController:
         self._log_info("解除しました。")
         return cmds
 
+    def force_release_without_marker(self) -> tuple[list[str], bool]:
+        """markerが無い状態からのベストエフォート解除(`restore-firewall`専用)。
+
+        デーモンがmarker書き込み前にクラッシュした場合、タグ付きルールと
+        デフォルトポリシーの変更だけが残り、`release_lockdown`はmarkerが無いため
+        何もしない。その場合に、現在のconfigから導ける決定的なルール集合
+        (lo・VPNインターフェース・allowed_exceptions)を削除し、デフォルト
+        outboundポリシーを`allow`へ戻す(元の値はmarkerが無いため分からないため、
+        UFWの標準既定値へフォールバックする。ログに明示する)。
+        """
+        self._log_warning(
+            "markerファイルが無いため、現在の設定から推測した決定的なルール集合を"
+            "削除するベストエフォート復旧を行います(デフォルトoutboundポリシーは"
+            "元の値が不明なため 'allow' へ戻します)。"
+        )
+        rule_specs = self._build_allow_rule_specs()
+        cmds: list[str] = []
+        ok = True
+        for spec in rule_specs:
+            delete_spec = ["delete", *spec]
+            ok = self._run(delete_spec) and ok
+            cmds.append(self._format_cmd(delete_spec))
+        restore_spec = ["default", "allow", "outgoing"]
+        ok = self._run(restore_spec) and ok
+        cmds.append(self._format_cmd(restore_spec))
+        return cmds, ok
+
     # -- ルール構築 -----------------------------------------------------
 
     def _build_allow_rule_specs(self) -> list[list[str]]:

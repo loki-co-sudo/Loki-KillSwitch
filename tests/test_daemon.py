@@ -67,6 +67,13 @@ class DisarmRestoreTest(DaemonTestBase):
         self.assertTrue(ok)
         self.assertFalse(_build_firewall(self._config(), dry_run=False, logger=None).is_armed())
 
+    def test_restore_firewall_falls_back_to_marker_less_cleanup(self):
+        # markerファイルが無い(=デーモンがmarker書き込み前にクラッシュした)状態でも、
+        # restore-firewallは現在の設定から推測した決定的なルール集合で復旧を試みる。
+        with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory()):
+            ok = restore_firewall(self._config())
+        self.assertTrue(ok)
+
     def test_restore_firewall_is_alias_for_disarm(self):
         with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory()):
             from loki_killswitch.daemon import _build_firewall
@@ -114,6 +121,35 @@ class KillSwitchDaemonLifecycleTest(DaemonTestBase):
         self.assertFalse(daemon._stop_event.is_set())
         daemon._on_signal(signal.SIGTERM, None)
         self.assertTrue(daemon._stop_event.is_set())
+
+    def test_on_vpn_change_does_not_rearm_after_stop_event_set(self):
+        self._set_iface_state("wg0", "down")
+        with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory()):
+            daemon = KillSwitchDaemon(self._config(), dry_run=False, sys_class_net=self.sys_class_net)
+            daemon._stop_event.set()
+            # 監視スレッドを起動していない状態で、遅延したコールバックが
+            # 発火したのと同じ状況を直接シミュレートする。
+            daemon._on_vpn_change(False, "down")
+        self.assertFalse(daemon._firewall.is_armed())
+
+    def test_stop_only_releases_lockdown_armed_by_this_instance(self):
+        # 他インスタンス(または手動操作)が作ったmarkerを、無関係なstop()が
+        # 誤って解除してしまわないことを確認する。
+        self._set_iface_state("wg0", "up")
+        with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory()):
+            from loki_killswitch.daemon import _build_firewall
+
+            other_firewall = _build_firewall(self._config(), dry_run=False, logger=None)
+            self._set_iface_state("wg0", "down")
+            other_firewall.apply_lockdown()
+            self.assertTrue(other_firewall.is_armed())
+
+            self._set_iface_state("wg0", "up")
+            daemon = KillSwitchDaemon(self._config(), dry_run=False, sys_class_net=self.sys_class_net)
+            # このインスタンスは何も武装していないので、stop()はother_firewallが
+            # 作ったmarkerに触れてはいけない。
+            daemon.stop()
+        self.assertTrue(other_firewall.is_armed())
 
     def test_stop_is_idempotent_safe_under_concurrent_release(self):
         self._set_iface_state("wg0", "down")

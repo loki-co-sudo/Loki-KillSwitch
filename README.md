@@ -79,11 +79,15 @@ Phase 0を参照)。
     実際の解除処理(`release_lockdown`)はメインループ側の`stop()`で行う
     (シグナルハンドラ内でufwコマンドを含む重い処理をしない設計)。
   - VPN監視スレッドのコールバックとシグナル経由の`stop()`が同時にufw操作を行わないよう、
-    `threading.Lock`で排他制御する。
+    `threading.Lock`で排他制御する。`stop()`後に遅延して届いたコールバックが
+    再武装しないよう停止フラグをロック内でも確認し、`stop()`自体も
+    **自分のインスタンスが実際に武装した場合にだけ**解除する
+    (他インスタンスや手動操作が作ったmarkerを誤って解除しないため)。
   - CLI: `loki-killswitch status`(root権限不要。markerファイルと`/sys/class/net`の
     読み取りだけで完結し、GUIトレイも同じ情報源を使う)、`loki-killswitch disarm`
     (強制解除)、`loki-killswitch restore-firewall`(異常終了後の手動復旧。
-    処理内容はdisarmと同じ)を実装。
+    markerが残っていればdisarmと同じ経路、markerが無い場合は現在の設定から
+    推測した決定的なルール集合を削除するベストエフォート復旧を行う)を実装。
   - **既知の限界**: 武装は新規のoutbound接続を遮断するが、武装前から確立済みの
     接続(ESTABLISHED)そのものを強制切断するわけではない。切断すべき既存接続を
     能動的に殺す機能は現時点では実装していない。

@@ -48,6 +48,13 @@ class KillSwitchDaemon:
         # 割り込ませると、markerと実際のUFW状態が食い違う事故になるため)。
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
+        # このデーモンインスタンス自身が武装したかどうか(is_armed()はmarker
+        # ファイルの存在だけを見るため、他インスタンスや手動disarmとの区別が
+        # 付かない。stop()で誤って「自分が武装していないのに解除する」事故を
+        # 防ぐためのフラグ)。
+        self._armed_by_me = False
+        self._stopped = False
+        self._monitor_started = False
 
         self._firewall = _build_firewall(config, dry_run, logger)
         vpn_cfg = config.get("vpn", {})
@@ -61,17 +68,25 @@ class KillSwitchDaemon:
 
     def _on_vpn_change(self, connected: bool, raw_state: str) -> None:
         with self._lock:
+            if self._stop_event.is_set():
+                # stop()が既にロックダウンを解除した後に、監視スレッドで実行中
+                # だったsample()のコールバックが遅れて発火するケース。ここで
+                # 再武装すると、デーモンが停止済みなのに遮断だけが永久に残る事故になる。
+                return
             if connected:
                 self._log_info(f"VPN接続を確認しました(state={raw_state})。ロックダウンを解除します。")
                 self._firewall.release_lockdown()
+                self._armed_by_me = False
             else:
                 self._log_info(f"VPN切断を検知しました(state={raw_state})。ロックダウンを適用します。")
                 self._firewall.apply_lockdown()
+                self._armed_by_me = True
 
     def start(self, foreground: bool = True) -> None:
         self._write_pid_file()
         self._install_signal_handlers()
         self._monitor.start()
+        self._monitor_started = True
         self._log_info(f"Loki KillSwitchを起動しました(dry_run={self._dry_run})。")
 
         if foreground:
@@ -83,10 +98,19 @@ class KillSwitchDaemon:
             self.stop()
 
     def stop(self) -> None:
+        if self._stopped:
+            return
         self._stop_event.set()
-        self._monitor.join(timeout=10)
+        if self._monitor_started:
+            self._monitor.join(timeout=10)
         with self._lock:
-            self._firewall.release_lockdown()
+            # 自分がis_armed()を確認しただけで実際には武装していない(=他インスタンス
+            # や手動disarmが作ったmarker)場合まで解除してしまわないよう、自分自身が
+            # 武装した場合にだけ解除する。
+            if self._armed_by_me:
+                self._firewall.release_lockdown()
+                self._armed_by_me = False
+        self._stopped = True
         self._remove_pid_file()
         self._log_info("Loki KillSwitchを停止しました。")
 
@@ -160,7 +184,13 @@ def restore_firewall(
 ) -> bool:
     """異常終了後の手動復旧(`loki-killswitch restore-firewall`)。
 
-    disarmと同じmarkerベースの解除処理を呼ぶ(デーモンが動いていない状態からの
-    復旧を想定した名前を持つだけで、処理内容自体はdisarmと同一)。
+    markerが残っていればdisarmと同じ経路(正確なrule_specsで復元)を使う。
+    markerが無い場合(デーモンがmarker書き込み前にクラッシュした等)は、
+    現在の設定から推測したベストエフォートの復旧を行う
+    (`FirewallController.force_release_without_marker`)。
     """
-    return disarm(config, dry_run=dry_run, logger=logger)
+    firewall = _build_firewall(config, dry_run, logger)
+    if firewall.is_armed():
+        return disarm(config, dry_run=dry_run, logger=logger)
+    _cmds, ok = firewall.force_release_without_marker()
+    return dry_run or ok
