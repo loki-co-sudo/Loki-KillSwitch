@@ -1,4 +1,4 @@
-"""VPNインターフェースの死活監視。docs/ROADMAP.md Phase 1 T1-1。
+"""VPNインターフェースの死活監視。docs/ROADMAP.md Phase 1 T1-1 / Phase 3 T3-1。
 
 `get_interface_state()` は1回だけ状態を読む最小関数。`VpnMonitor` はそれを
 継続的にポーリングし、**非対称デバウンス**を適用したうえで接続状態の変化を
@@ -11,12 +11,15 @@
   ここを即時にすると、VPNが不安定な瞬間に遮断→解除→遮断…を繰り返し
   (フラッピング)、UFWルールの増殖や「解除したと思ったらまだ切れていた」
   という事故につながる。
+
+Phase 3 T3-1で複数インターフェース対応を追加した。`VpnMonitor`は単一の文字列
+(従来通り)、または複数インターフェースのリストのどちらも受け付ける。
 """
 from __future__ import annotations
 
 import threading
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Union
 
 
 class InterfaceState:
@@ -26,6 +29,15 @@ class InterfaceState:
     # "down"と区別するのは、原因切り分けのログを分かりやすくするため
     # (README/ROADMAPで要求されている挙動)。
     ABSENT = "absent"
+
+
+class FailoverPolicy:
+    # 設定した各インターフェースのうち、いずれか1つでもUPなら接続とみなす
+    # (フェイルオーバー: メインVPNが落ちてもバックアップVPNが生きていれば遮断しない)。
+    ANY_UP = "any_up"
+    # `required_interface`で指定した1つのインターフェースがUPであることを必須とする
+    # (他のインターフェースの状態は接続判定に使わない)。
+    REQUIRED = "required"
 
 
 def get_interface_state(iface: str, sys_class_net: Path = Path("/sys/class/net")) -> str:
@@ -41,8 +53,40 @@ def get_interface_state(iface: str, sys_class_net: Path = Path("/sys/class/net")
     return InterfaceState.UP if state == "up" else InterfaceState.DOWN
 
 
+def get_interfaces_state(
+    interfaces: list[str], sys_class_net: Path = Path("/sys/class/net")
+) -> dict[str, str]:
+    """複数インターフェースの状態をまとめて読む。"""
+    return {iface: get_interface_state(iface, sys_class_net) for iface in interfaces}
+
+
+def evaluate_connected(
+    states: dict[str, str],
+    policy: str = FailoverPolicy.ANY_UP,
+    required_interface: Optional[str] = None,
+) -> bool:
+    """複数インターフェースの生状態から、単一の「VPNに接続しているか」を判定する。"""
+    if policy == FailoverPolicy.REQUIRED:
+        if not required_interface:
+            raise ValueError("policy='required'にはrequired_interfaceの指定が必須です。")
+        return states.get(required_interface) == InterfaceState.UP
+    return any(state == InterfaceState.UP for state in states.values())
+
+
+def format_states(states: dict[str, str]) -> str:
+    """状態dictをログ/コールバック用の文字列へ整形する。
+
+    単一インターフェースの場合は従来通り生の状態文字列だけを返す(既存の
+    ログ・テストとの後方互換のため)。複数インターフェースの場合は
+    `"wg0=up,tun0=absent"`のように整形する。
+    """
+    if len(states) == 1:
+        return next(iter(states.values()))
+    return ",".join(f"{iface}={state}" for iface, state in sorted(states.items()))
+
+
 class VpnMonitor(threading.Thread):
-    """VPNインターフェースをポーリングし、確定した接続状態の変化を通知するスレッド。
+    """VPNインターフェース(群)をポーリングし、確定した接続状態の変化を通知するスレッド。
 
     `on_change(connected, raw_state)` は、デバウンスによって接続状態が確定的に
     変化したときにだけ呼ばれる(内部の生サンプルすべてではない)。起動直後の
@@ -52,16 +96,23 @@ class VpnMonitor(threading.Thread):
 
     def __init__(
         self,
-        iface: str,
+        interfaces: Union[str, list[str]],
         on_change: Callable[[bool, str], None],
         stop_event: Optional[threading.Event] = None,
         sys_class_net: Path = Path("/sys/class/net"),
         poll_interval_sec: float = 1.0,
         down_confirm_samples: int = 1,
         up_confirm_samples: int = 3,
+        policy: str = FailoverPolicy.ANY_UP,
+        required_interface: Optional[str] = None,
     ) -> None:
         super().__init__(name="VpnMonitor", daemon=True)
-        self._iface = iface
+        # 単一文字列(従来通りの呼び出し方)も複数インターフェースのリストも受け付ける。
+        self._interfaces = [interfaces] if isinstance(interfaces, str) else list(interfaces)
+        if policy == FailoverPolicy.REQUIRED and not required_interface:
+            raise ValueError("policy='required'にはrequired_interfaceの指定が必須です。")
+        self._policy = policy
+        self._required_interface = required_interface
         self._on_change = on_change
         self._stop_event = stop_event if stop_event is not None else threading.Event()
         self._sys_class_net = sys_class_net
@@ -77,11 +128,12 @@ class VpnMonitor(threading.Thread):
         """1回サンプリングする。
 
         Returns:
-            (生の状態, 確定した接続状態が変化していればその新しいbool。
+            (生の状態を整形した文字列, 確定した接続状態が変化していればその新しいbool。
             変化がなければNone)
         """
-        raw = get_interface_state(self._iface, self._sys_class_net)
-        is_up = raw == InterfaceState.UP
+        states = get_interfaces_state(self._interfaces, self._sys_class_net)
+        is_up = evaluate_connected(states, self._policy, self._required_interface)
+        raw = format_states(states)
 
         if is_up:
             self._consecutive_up += 1
