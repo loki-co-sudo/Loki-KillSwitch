@@ -120,6 +120,16 @@ Phase 1(MVP)・Phase 2(運用性向上)・ユーザー要望によるGUIトレ�
 次にAIエージェントが着手する場合は、Phase 4 T4-1から始めるのが安全
 (新機能追加より前に、既存の安全性を固定化する方が優先度が高いため)。
 
+**武装/解除の実機検証は未実施**(ROADMAP.mdのルール5により、実際に`ufw`を
+実行する検証はこのセッションでは行っていない)。`ufw delete allow out on lo
+comment loki-killswitch`が実際にルールへマッチして削除できることは、
+`ufw.common.UFWRule.match()`(exact match時にcomment込みで比較しrc=0を返す)
+と`ufw.backend_iptables`の`files`辞書(書き込み先パス)をソースコードレベルで
+読んで確認した(このソースコード読解の詳細はコミット履歴のT1-2/T2-2参照)。
+初めて実機(root権限・systemd経由)でインストールする際は、まず
+`sudo loki-killswitch run --dry-run`で適用予定コマンドを確認し、
+その後に実際の`sudo systemctl start loki-killswitch`を試すこと。
+
 ## 未決定事項(実装前に判断が必要)
 
 - 対応するVPN実装(WireGuard/OpenVPN)によってインターフェース名の慣習が異なる
