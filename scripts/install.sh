@@ -56,6 +56,27 @@ mkdir -p /usr/share/applications /etc/xdg/autostart
 cp "$PROJECT_ROOT/loki-killswitch-tray.desktop" /usr/share/applications/
 cp "$PROJECT_ROOT/loki-killswitch-tray.desktop" /etc/xdg/autostart/
 
+echo "== デスクトップアイコンの配置 =="
+# sudoで実行された場合、rootではなく実際にログインしているユーザーの
+# ~/Desktopへ置く(SUDO_USERから実ユーザーのホームディレクトリを解決する)。
+TARGET_USER="${SUDO_USER:-}"
+if [[ -n "$TARGET_USER" ]]; then
+  TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+else
+  TARGET_USER="$(id -un)"
+  TARGET_HOME="$HOME"
+fi
+DESKTOP_DIR="$TARGET_HOME/Desktop"
+if [[ -d "$DESKTOP_DIR" ]]; then
+  cp "$PROJECT_ROOT/loki-killswitch-tray.desktop" "$DESKTOP_DIR/"
+  chmod +x "$DESKTOP_DIR/loki-killswitch-tray.desktop"
+  chown "$TARGET_USER:$TARGET_USER" "$DESKTOP_DIR/loki-killswitch-tray.desktop" 2>/dev/null || true
+  echo "デスクトップにアイコンを配置しました: $DESKTOP_DIR/loki-killswitch-tray.desktop"
+  echo "(デスクトップ環境によっては、初回だけアイコンを右クリックして「起動を許可」/「信頼する」の選択が必要な場合があります)"
+else
+  echo "警告: $DESKTOP_DIR が見つからないため、デスクトップアイコンの配置をスキップしました。" >&2
+fi
+
 echo ""
 echo "インストールが完了しました。"
 echo "起動:     sudo systemctl start loki-killswitch"

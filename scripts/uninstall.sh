@@ -25,6 +25,10 @@ gtk-update-icon-cache /usr/share/icons/hicolor >/dev/null 2>&1 || true
 rm -f /usr/share/applications/loki-killswitch-tray.desktop
 rm -f /etc/xdg/autostart/loki-killswitch-tray.desktop
 
+TARGET_USER="${SUDO_USER:-$(id -un)}"
+TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+rm -f "$TARGET_HOME/Desktop/loki-killswitch-tray.desktop"
+
 python3 -m pip uninstall --break-system-packages -y loki-killswitch || true
 
 echo "アンインストールしました。設定ファイル(/etc/loki-killswitch/)は残しています。"
