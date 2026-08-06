@@ -12,9 +12,67 @@
   UFW操作・systemdハードニング・デスクトップ通知・ログ形式の実装パターンはそちらを
   参考にしてよい(コードの直接流用は不可、ライセンス・依存関係が別なので実装は独立させる)。
 
+## 決定事項(2026-08-07)
+
+### Phase 0: Loki ProtectionとのUFWルール衝突回避方針
+
+ROADMAP.mdが挙げた2案のうち、「タグ付きルールだけ触る」方式(案1)は
+**キルスイッチ本体の遮断機構だけでは不十分**と判断した。理由: 全遮断には
+`ufw default deny outgoing` というグローバルなデフォルトポリシーの切り替えが
+必要で、これはタグ付けできる個別ルールではない。Loki Protectionの
+`default_deny.py`も同じUFW設定ファイル(`/etc/ufw/user.rules`等)を
+バックアップ/復元しており、二重に触ると片方の原状復帰が壊れる
+(後から適用した側が「既に変更済みのファイル」をバックアップとして
+保存してしまうため)。
+
+そのため、以下のハイブリッド方針を採用する:
+
+1. **許可(allow)側は案1(タグ付けして自分の分だけ操作)。**
+   `loopback`・VPNインターフェース・`allowed_exceptions`それぞれに
+   `comment loki-killswitch` を付与し、削除時もこのタグが付いたルールだけを対象にする。
+2. **デフォルトポリシーの切り替え(全遮断/解除)は、Loki Protectionの
+   `default_deny.py`と同じ設計(`_backup_current_rules`/`_write_marker`/
+   `_restore_backup`)を踏襲し、`/etc/ufw/user.rules`・`user6.rules`・
+   `/etc/default/ufw`をバックアップしてから切り替え、markerファイルで
+   適用済み状態を管理する。
+3. **Loki Protectionが既にdefault-deny-egressを適用済み
+   (`/etc/loki-protection/default-deny-backup/.applied.json`が存在する)場合、
+   Loki KillSwitchは武装(lockdown)をスキップし、警告ログを出すだけにする**
+   (案2をこの一点だけに適用)。二重にデフォルトポリシーを切り替えると
+   どちらの原状復帰も信用できなくなるため。
+
+### markerファイルの設計方針(GUI連携のため追加決定)
+
+ユーザー要望により今回GUI(トレイアプリ)も実装する。GUIはrootではなく
+デスクトップユーザー権限で動くため、デーモンの状態を直接読めるように、
+`apply_lockdown`が書き出すmarkerファイルは**世界読み取り可能(0644)**にする。
+そのためmarkerには機密情報(IP以外の秘密情報等)を含めない。GUIはこの
+markerファイルと`vpn_monitor.get_interface_state()`だけを読んで状態表示する
+(専用のIPCソケットや別ステータスファイルは作らない)。デーモンはGUIの
+有無に一切依存しない(GUIが無くても全機能が動く)。
+
+### VPNエンドポイント到達性
+
+`allowed_exceptions`にVPNサーバのエンドポイント(IP:ポート)を含めないまま
+武装すると、VPNの再接続自体がブロックされ、T1-3の自動解除が永久に
+発火しなくなる(手動`disarm`が必須になってしまう)。README/config.example.jsonに
+「`allowed_exceptions`にはDNSだけでなくVPNサーバのエンドポイントも
+含めること」を明記する(T1-2で対応)。
+
+### GUIの形態・権限(ユーザー確認済み、2026-08-07)
+
+- 形態: システムトレイの常駐アイコン(GTK3 + AyatanaAppIndicator3。Kali/Xfceに
+  標準搭載、pipの追加依存なし)。素人でも分かるよう、アイコンは
+  安全(緑)/武装中(赤)/不明(灰)の3状態を大きな色で表現し、クリックで
+  平易な日本語の状態ダイアログを開く。
+- 権限: 「操作可能にする」を選択。強制解除(`disarm`)・
+  `restore-firewall`はGUIから直接ufwを操作せず、`pkexec`経由でCLI本体
+  (`loki-killswitch disarm`等)をroot権限で呼び出す(polkitの認証ダイアログを
+  経由。sudoパスワードキャッシュに依存しない標準的なデスクトップ作法)。
+
 ## 未決定事項(実装前に判断が必要)
 
-- Loki ProtectionのUFWルールとの衝突回避方式(ROADMAP.md Phase 0参照)をT1-2着手前に決定すること。
 - 対応するVPN実装(WireGuard/OpenVPN)によってインターフェース名の慣習が異なる
-  (`wg0`, `tun0`等)。設定ファイルでユーザーが明示指定する前提でよいか、
-  自動検出も試みるかはT1-1着手時に判断する。
+  (`wg0`, `tun0`等)。**方針: 自動検出はせず、設定ファイルでの明示指定のみとする**
+  (誤検出して「守られていないのに守られていると誤認する」方が、明示指定を
+  要求するより危険なため)。T1-1で確定。
