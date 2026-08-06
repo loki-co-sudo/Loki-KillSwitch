@@ -4,9 +4,12 @@ After=network.target ufw.service
 Wants=network.target
 
 [Service]
-# Loki Protection(systemd/loki-protection.service)と同じ設計方針を踏襲する。
-# Type=notify + WatchdogSec の運用はT2-2で実装してから有効化すること
-# (未実装のままType=notifyにすると起動がタイムアウトし続けるため、まずはsimpleにしておく)。
+# Type=notify + WatchdogSecへの移行(sd_notify統合)は将来の拡張として保留する。
+# デーモンは起動直後に必ずVPN状態を再評価するため(loki_killswitch/vpn_monitor.py の
+# VpnMonitor.sample()を参照。初回サンプルはデバウンスを待たず即座に確定する)、
+# 単純な Type=simple + Restart=always だけでも「遮断状態のままプロセスが死んで
+# 再起動までネット全断が続く」事故は起きない(再起動直後にVPNが復旧していれば
+# markerも自動的に解除される)。
 Type=simple
 ExecStart=/usr/local/bin/loki-killswitch --config /etc/loki-killswitch/config.json run
 Restart=always
@@ -14,9 +17,28 @@ RestartSec=5
 User=root
 NoNewPrivileges=true
 
-# T2-2実装時に、Loki Protectionのservice fileを参考にハードニング
-# (ProtectSystem/ProtectHome/CapabilityBoundingSet等)を追加すること。
-# 現時点では最小構成のまま(未実装のデーモンを常駐起動させても無害なため)。
+# サービスハードニング(Loki Protectionのsystemd/loki-protection.serviceを踏襲。
+# 各設定の詳細な設計判断の理由はそちらのコメントを参照)。
+ProtectSystem=full
+ProtectHome=read-only
+# ProtectSystem=fullは/etcを読み取り専用にするため、markerファイル
+# (/etc/loki-killswitch/lockdown-state/armed.json)・pid_file・設定ファイルへの
+# 書き込みに/etc/loki-killswitch配下だけ明示的に許可する。
+ReadWritePaths=/etc/loki-killswitch
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+# 新規作成ファイルを既定で世界読み取り不可にする。GUIトレイが読む必要のある
+# markerファイル/ディレクトリはFirewallController側で明示的にchmod(0644/0755)
+# しているため、このUMaskとは独立して読み取り可能になる。
+UMask=0077
+
+# ufw操作(ネットワークインターフェース制御)に必要な最小権限。
+# デスクトップ通知(runuser経由のnotify-send)に必要なCAP_SETUID/CAP_SETGID/
+# CAP_AUDIT_WRITEはT2-3で追加する。
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
 
 [Install]

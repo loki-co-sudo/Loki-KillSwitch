@@ -70,6 +70,20 @@ markerファイルと`vpn_monitor.get_interface_state()`だけを読んで状態
   (`loki-killswitch disarm`等)をroot権限で呼び出す(polkitの認証ダイアログを
   経由。sudoパスワードキャッシュに依存しない標準的なデスクトップ作法)。
 
+### T2-2: /etc/loki-killswitchのパーミッションはinit-configの実行順序に依存する
+
+systemdユニットに`UMask=0077`を設定したため、デーモン(systemd管理下)が新規に
+作るディレクトリ/ファイルは既定で0700/0600相当になる。GUIトレイがmarkerを
+読めるよう、`FirewallController._write_marker`はmarkerファイル(0644)と
+`lockdown-state/`ディレクトリ(0755)を明示的にchmodしているが、**その親である
+`/etc/loki-killswitch`自体は、`scripts/install.sh`が(通常のシェルumaskで)
+`loki-killswitch init-config`を実行した時点で0755相当として作られる前提**になっている。
+`install.sh`は必ず`init-config`→`install-service`の順で実行するため通常は問題ないが、
+仮に将来誰かが`install-service`だけを先に叩いてサービスを起動し、その後で
+`init-config`を実行するような順序変更をすると、`/etc/loki-killswitch`が
+UMask=0077下で作られてしまいGUIトレイが読めなくなる。**この実行順序
+(init-config→install-service)は変更しないこと。**
+
 ## 未決定事項(実装前に判断が必要)
 
 - 対応するVPN実装(WireGuard/OpenVPN)によってインターフェース名の慣習が異なる

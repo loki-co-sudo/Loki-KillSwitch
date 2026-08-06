@@ -98,7 +98,17 @@ Phase 0を参照)。
     見つからない環境ではコード内蔵の既定値をJSONとして書き出す。
   - `scripts/install.sh` は個別にファイルをコピーするのをやめ、
     `loki-killswitch init-config` を呼ぶ1つの経路に統一した。
-- [ ] T2-2 systemdサービス化 — 未着手
+- [x] T2-2 systemdサービス化(`systemd/loki-killswitch.service`, `loki_killswitch/systemd_service.py`)
+  - `loki-killswitch install-service`/`uninstall-service`(要root、`--dry-run`対応)で
+    ユニットファイルの配置・`systemctl daemon-reload`/`enable`/`disable`/`stop`を行う。
+    `scripts/install.sh`/`scripts/uninstall.sh`もこれを呼ぶ1つの経路に統一した。
+  - ユニットはLoki Protectionのハードニング方針を踏襲(`ProtectSystem=full`・
+    `ProtectHome=read-only`・`UMask=0077`等)。`ProtectSystem=full`で`/etc`が
+    読み取り専用になるため、`ReadWritePaths=/etc/loki-killswitch`でmarker/設定/pid_file
+    への書き込みだけ明示的に許可する。
+  - `Restart=always`・`RestartSec=5`。**`Type=notify`+`WatchdogSec`によるsd_notify統合は
+    見送った**(デーモンは起動直後に必ずVPN状態を再評価するため、単純な再起動だけでも
+    「遮断状態のままプロセスが死んで再起動までネット全断が続く」事故は起きないため)。
 - [ ] T2-3 デスクトップ通知 — 未着手
 - [ ] GUI(トレイアプリ) — 未着手
 

@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import argparse
+import os
+import sys
 
 from . import __version__
 from .config import DEFAULT_CONFIG_PATH, init_config, load_config
 from .daemon import KillSwitchDaemon, disarm, get_status, restore_firewall
 from .logging_utils import setup_logger
+from .systemd_service import install_service, uninstall_service
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -30,6 +33,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_restore = sub.add_parser("restore-firewall", help="異常終了後の手動復旧")
     p_restore.add_argument("--dry-run", action="store_true", help="UFWコマンドを実行せずログのみ出力する")
+
+    p_install_service = sub.add_parser("install-service", help="systemdサービスとして登録する(要root)")
+    p_install_service.add_argument(
+        "--dry-run", action="store_true", help="実際にはファイル配置・systemctlを実行せず操作予定のみ表示する"
+    )
+
+    p_uninstall_service = sub.add_parser("uninstall-service", help="systemdサービス登録を解除する(要root)")
+    p_uninstall_service.add_argument(
+        "--dry-run", action="store_true", help="実際にはファイル削除・systemctlを実行せず操作予定のみ表示する"
+    )
 
     return parser
 
@@ -71,7 +84,27 @@ def main(argv: list[str] | None = None) -> int:
         ok = restore_firewall(config, dry_run=args.dry_run, logger=logger)
         return 0 if ok else 1
 
-    # argparseのsubparsersが上記5コマンドに限定しているため、ここには到達しない。
+    if args.command == "install-service":
+        if not args.dry_run and os.geteuid() != 0:
+            print("root権限で実行してください(例: sudo loki-killswitch install-service)", file=sys.stderr)
+            return 1
+        actions = install_service(dry_run=args.dry_run)
+        prefix = "[dry-run] " if args.dry_run else ""
+        for action in actions:
+            print(f"{prefix}{action}")
+        return 0
+
+    if args.command == "uninstall-service":
+        if not args.dry_run and os.geteuid() != 0:
+            print("root権限で実行してください(例: sudo loki-killswitch uninstall-service)", file=sys.stderr)
+            return 1
+        actions = uninstall_service(dry_run=args.dry_run)
+        prefix = "[dry-run] " if args.dry_run else ""
+        for action in actions:
+            print(f"{prefix}{action}")
+        return 0
+
+    # argparseのsubparsersが上記の全コマンドに限定しているため、ここには到達しない。
     raise AssertionError(f"未知のサブコマンド: {args.command!r}")
 
 

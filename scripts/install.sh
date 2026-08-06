@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
 # Loki KillSwitch のインストールスクリプト。
-# systemdサービスの自動登録は docs/ROADMAP.md の T2-2 実装後に追加すること
-# (Loki Protectionの scripts/install.sh の "== systemd サービスの登録 ==" 節を参考にできる)。
 set -euo pipefail
 
 if [[ $EUID -ne 0 ]]; then
@@ -24,5 +22,16 @@ echo "== 設定ファイルの作成 =="
 loki-killswitch init-config
 
 echo ""
-echo "[未実装] systemdサービスの自動登録はまだ実装されていません(docs/ROADMAP.md T2-2)。"
-echo "手動で登録する場合は systemd/loki-killswitch.service を /etc/systemd/system/ へコピーしてください。"
+echo "重要: /etc/loki-killswitch/config.json の vpn.interface と vpn.allowed_exceptions"
+echo "(VPNサーバのエンドポイントを必ず含めること)を編集してから、次のコマンドで動作確認してください。"
+echo "  sudo loki-killswitch run --dry-run"
+echo ""
+
+echo "== systemd サービスの登録 =="
+loki-killswitch install-service
+
+echo ""
+echo "インストールが完了しました。"
+echo "起動:     sudo systemctl start loki-killswitch"
+echo "状態確認: sudo systemctl status loki-killswitch"
+echo "ログ確認: tail -f /var/log/loki-killswitch.log"

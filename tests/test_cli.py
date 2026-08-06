@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from loki_killswitch import __version__
 from loki_killswitch.cli import build_parser, main
@@ -35,6 +36,28 @@ class CliTest(unittest.TestCase):
             self.assertTrue(target.exists())
             config = json.loads(target.read_text())
             self.assertIn("vpn", config)
+
+
+    def test_install_service_dry_run_does_not_require_root(self):
+        with patch("loki_killswitch.cli.os.geteuid", return_value=1000), patch(
+            "loki_killswitch.systemd_service.subprocess.run"
+        ) as mock_run:
+            exit_code = main(["install-service", "--dry-run"])
+        self.assertEqual(exit_code, 0)
+        mock_run.assert_not_called()
+
+    def test_install_service_without_root_and_without_dry_run_fails(self):
+        with patch("loki_killswitch.cli.os.geteuid", return_value=1000):
+            exit_code = main(["install-service"])
+        self.assertEqual(exit_code, 1)
+
+    def test_uninstall_service_dry_run_does_not_require_root(self):
+        with patch("loki_killswitch.cli.os.geteuid", return_value=1000), patch(
+            "loki_killswitch.systemd_service.subprocess.run"
+        ) as mock_run:
+            exit_code = main(["uninstall-service", "--dry-run"])
+        self.assertEqual(exit_code, 0)
+        mock_run.assert_not_called()
 
 
 if __name__ == "__main__":

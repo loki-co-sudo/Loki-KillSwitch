@@ -7,10 +7,7 @@ if [[ $EUID -ne 0 ]]; then
   exit 1
 fi
 
-systemctl stop loki-killswitch 2>/dev/null || true
-systemctl disable loki-killswitch 2>/dev/null || true
-rm -f /etc/systemd/system/loki-killswitch.service
-systemctl daemon-reload 2>/dev/null || true
+loki-killswitch uninstall-service 2>/dev/null || true
 
 python3 -m pip uninstall --break-system-packages -y loki-killswitch || true
 
