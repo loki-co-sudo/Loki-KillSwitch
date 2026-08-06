@@ -1,4 +1,6 @@
-"""VPN監視とファイアウォール制御を統合するデーモン本体。docs/ROADMAP.md Phase 1 T1-3。"""
+"""VPN監視とファイアウォール制御を統合するデーモン本体。
+docs/ROADMAP.md Phase 1 T1-3 / Phase 3 T3-2。
+"""
 from __future__ import annotations
 
 import logging
@@ -9,6 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .config import resolve_vpn_settings
+from .event_export import build_event_exporter
 from .firewall import FirewallController
 from .notify import DesktopNotifier
 from .vpn_monitor import (
@@ -69,6 +72,10 @@ class KillSwitchDaemon:
         self._notifier = DesktopNotifier(
             enabled=config.get("notification", {}).get("enabled", True), logger=logger
         )
+        # Phase 3 T3-2: 既定off。有効化された場合のみ、Loki Protectionと同じ
+        # JSON Lines形式で武装/解除イベントを追加出力する(メインログ・
+        # デスクトップ通知には影響しない完全に独立した経路)。
+        self._event_exporter = build_event_exporter(config, logger)
         interfaces, policy, required_interface = resolve_vpn_settings(config)
         self._monitor = VpnMonitor(
             interfaces,
@@ -102,6 +109,7 @@ class KillSwitchDaemon:
                         "VPN接続を確認したため、通信の遮断を解除しました。",
                         urgency="normal",
                     )
+                    self._export_event("lockdown_released", "low", raw_state)
             else:
                 self._log_info(f"VPN切断を検知しました(state={raw_state})。ロックダウンを適用します。")
                 self._firewall.apply_lockdown()
@@ -111,6 +119,18 @@ class KillSwitchDaemon:
                     "VPN切断を検知したため、VPN以外の通信を遮断しました。",
                     urgency="critical",
                 )
+                self._export_event("lockdown_applied", "critical", raw_state)
+
+    def _export_event(self, event_type: str, severity: str, raw_state: str) -> None:
+        if self._event_exporter is None:
+            return
+        try:
+            self._event_exporter.export(
+                event_type, severity, {"vpn_state": raw_state, "dry_run": self._dry_run}
+            )
+        except Exception as exc:
+            # 連携出力の失敗でデーモンを落とさない(メインログ・通知は既に完了している)。
+            self._log_warning(f"イベント連携出力に失敗しました: {exc}")
 
     def start(self, foreground: bool = True) -> None:
         self._write_pid_file()

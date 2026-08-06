@@ -103,16 +103,19 @@ UMask=0077下で作られてしまいGUIトレイが読めなくなる。**こ�
 
 ## 現在の到達点と積み残し(2026-08-07時点)
 
-Phase 1(MVP)・Phase 2(運用性向上)・ユーザー要望によるGUIトレイアプリ・
-Phase 4 T4-1・Phase 3 T3-1まで実装済み(README「実装状況」参照、pytestは全97件通過)。
-**Phase 3 T3-2(Loki Protectionとのイベント連携)のみ未着手**:
+ROADMAP.mdのPhase 1〜4を全て実装済み(README「実装状況」参照、pytestは全106件通過)。
+**コード上の未実装タスクは無い。** 残るのは「実機の本番VPN環境で実際に動かし込む」
+という運用フェーズのみ(下記「武装/解除の実機検証は未実施」参照)。
 
 - Phase 3 T3-1(複数VPN/フェイルオーバー対応): **実装済み。** `vpn.interfaces`
   (リスト)+`vpn.policy`(`any_up`/`required`)で複数インターフェースに対応した。
   `vpn.interface`(単数)のみの旧形式は`resolve_vpn_settings()`が後方互換で
   解決する。**実機の`/etc/loki-killswitch/config.json`は今もこの旧形式のまま**
   (このHANDOFFの上のセクション参照。deploy時に書き換えていない)。
-- Phase 3 T3-2(Loki Protectionとのイベント連携、JSON Lines出力): 未実装。
+- Phase 3 T3-2(Loki Protectionとのイベント連携): **実装済み。**
+  `event_export.py`がLoki Protectionと同じJSON Lines形式で武装/解除イベントを
+  出力する(既定off、`config.event_export.enabled`でopt-in)。取り込み側
+  (Loki Watchtower)の対応は範囲外(Loki Protection自身のT4-2も同じ位置づけ)。
 - Phase 4 T4-1(誤検知・誤動作の回帰スイート): **実装済み。** ROADMAP原文の
   「瞬断で誤って作動しない」は非対称デバウンス設計(down即時武装)と字面上
   矛盾するため、「瞬断で武装しっぱなしにならず自己回復する」ことを固定化する

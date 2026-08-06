@@ -10,5 +10,11 @@
   },
   "notification": {
     "enabled": true
+  },
+  "_comment_event_export": "Phase 3 T3-2(任意、既定off): 有効化すると武装/解除イベントをLoki Protectionと同じJSON Lines形式で追加出力する。将来Loki Watchtower側が対応すれば横断表示に使える(現時点ではWatchtower側の対応は未実装)。",
+  "event_export": {
+    "enabled": false,
+    "output_path": "/var/log/loki-killswitch-events.jsonl",
+    "min_severity": "critical"
   }
 }

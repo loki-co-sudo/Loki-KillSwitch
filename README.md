@@ -1,9 +1,9 @@
 # Loki KillSwitch
 
-> **現在の状態: Phase 1(MVP)・Phase 2(運用性向上)・GUIトレイアプリまで実装済み。**
-> Phase 3(複数VPN対応・Loki Protectionとのイベント連携)とPhase 4
-> (誤検知・誤動作の回帰スイート)は未着手。詳細は下記「実装状況」と
-> `docs/ROADMAP.md`・`docs/HANDOFF.md`を参照してください。
+> **現在の状態: ROADMAP.mdのPhase 1〜4を全て実装済み(GUIトレイアプリ含む)。**
+> 「実機での本番運用・継続的な検証」自体は今後の課題(まだ本番のVPN環境で
+> 動かし込んではいない)。詳細は下記「実装状況」と`docs/ROADMAP.md`・
+> `docs/HANDOFF.md`を参照してください。
 
 ## これは何のためのツールか(パソコン操作に詳しくない方向けの説明)
 
@@ -200,6 +200,18 @@ Phase 0を参照)。
     `vpn_connected`は生の状態ではなくポリシー適用後の判定結果。
     `loki-killswitch status`・GUIトレイの詳細ダイアログは複数インターフェース
     設定時にそれぞれの状態を表示する。
+- [x] Phase 3 T3-2 Loki Protectionとのイベント連携(`loki_killswitch/event_export.py`)
+  - `config.event_export`(既定`enabled: false`)を有効化すると、武装
+    (`lockdown_applied`, severity=`critical`)/解除(`lockdown_released`,
+    severity=`low`)イベントを、Loki Protectionの`event_export.py`と同じ
+    JSON Lines形式(`{"timestamp", "event_type", "severity", "details"}`)で
+    追加出力する。メインログ・デスクトップ通知には一切影響しない完全に
+    独立した経路で、書き込み失敗もデーモンを落とさない。
+  - **取り込み側(Loki Watchtower)の対応はこのツールの範囲外。** Watchtowerの
+    `sources.py`は`source`名ごとに専用パーサーを持つ固定辞書で管理しており、
+    "loki-killswitch"という新しいsourceを追加するにはWatchtower側の変更が
+    必要(Loki Protection自身のT4-2も同じ理由でここまでしか実装していない、
+    docs/HANDOFF.md参照)。
 
 ## 技術スタック(方針)
 

@@ -293,6 +293,28 @@ class KillSwitchDaemonLifecycleTest(DaemonTestBase):
                 daemon._on_vpn_change(True, "up")
                 self.assertEqual(mock_notify.call_args.kwargs.get("urgency"), "normal")
 
+    def test_exports_events_when_event_export_enabled(self):
+        event_export_path = self.tmp_path / "events.jsonl"
+        config = self._config(
+            event_export={"enabled": True, "output_path": str(event_export_path), "min_severity": "low"}
+        )
+        with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory()):
+            daemon = KillSwitchDaemon(config, dry_run=False, sys_class_net=self.sys_class_net)
+            daemon._on_vpn_change(False, "down")
+            daemon._on_vpn_change(True, "up")
+
+        lines = event_export_path.read_text(encoding="utf-8").splitlines()
+        events = [json.loads(line) for line in lines]
+        self.assertEqual([e["event_type"] for e in events], ["lockdown_applied", "lockdown_released"])
+        self.assertEqual(events[0]["severity"], "critical")
+        self.assertEqual(events[1]["severity"], "low")
+
+    def test_does_not_export_events_when_disabled_by_default(self):
+        with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory()):
+            daemon = KillSwitchDaemon(self._config(), dry_run=False, sys_class_net=self.sys_class_net)
+            self.assertIsNone(daemon._event_exporter)
+            daemon._on_vpn_change(False, "down")  # 例外を投げないことを確認する
+
     def test_does_not_notify_release_when_nothing_was_armed(self):
         with patch("loki_killswitch.firewall.subprocess.run", side_effect=_fake_run_factory()):
             daemon = KillSwitchDaemon(self._config(), dry_run=False, sys_class_net=self.sys_class_net)
