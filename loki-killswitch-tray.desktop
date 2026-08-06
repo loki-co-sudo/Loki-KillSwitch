@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Loki KillSwitch
+Name[ja]=Loki KillSwitch
+Comment=VPN切断を検知して通信を自動遮断するキルスイッチの状態をトレイに表示します
+Comment[ja]=VPN切断を検知して通信を自動遮断するキルスイッチの状態をトレイに表示します
+Exec=loki-killswitch-tray
+Icon=loki-killswitch
+Terminal=false
+NoDisplay=false
+Categories=Network;Security;
+X-GNOME-Autostart-enabled=true

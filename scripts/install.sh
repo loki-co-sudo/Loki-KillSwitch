@@ -14,6 +14,11 @@ echo "== 依存パッケージの確認 =="
 if ! command -v ufw >/dev/null 2>&1; then
   echo "警告: ufw が見つかりません。'apt install ufw' でインストールすることを推奨します。" >&2
 fi
+if ! python3 -c "import gi; gi.require_version('Gtk', '3.0'); gi.require_version('AyatanaAppIndicator3', '0.1')" >/dev/null 2>&1; then
+  echo "警告: GUIトレイに必要なPyGObject/AyatanaAppIndicator3が見つかりません。" >&2
+  echo "      'apt install python3-gi gir1.2-ayatanaappindicator3-0.1' でインストールしてください" >&2
+  echo "      (トレイを使わない場合は無視して構いません。デーモン本体には影響しません)。" >&2
+fi
 
 echo "== Python パッケージのインストール =="
 python3 -m pip install --break-system-packages -e "$PROJECT_ROOT"
@@ -30,8 +35,19 @@ echo ""
 echo "== systemd サービスの登録 =="
 loki-killswitch install-service
 
+echo "== GUIトレイのアイコン・ランチャー登録 =="
+ICON_DIR="/usr/share/icons/hicolor/scalable/apps"
+mkdir -p "$ICON_DIR"
+cp "$PROJECT_ROOT"/icons/loki-killswitch*.svg "$ICON_DIR"/
+gtk-update-icon-cache /usr/share/icons/hicolor >/dev/null 2>&1 || true
+
+mkdir -p /usr/share/applications /etc/xdg/autostart
+cp "$PROJECT_ROOT/loki-killswitch-tray.desktop" /usr/share/applications/
+cp "$PROJECT_ROOT/loki-killswitch-tray.desktop" /etc/xdg/autostart/
+
 echo ""
 echo "インストールが完了しました。"
 echo "起動:     sudo systemctl start loki-killswitch"
 echo "状態確認: sudo systemctl status loki-killswitch"
 echo "ログ確認: tail -f /var/log/loki-killswitch.log"
+echo "GUIトレイ: 次回ログイン時から自動起動します(手動起動: loki-killswitch-tray)。"

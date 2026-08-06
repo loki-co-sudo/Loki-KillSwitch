@@ -140,7 +140,33 @@ Phase 0を参照)。
     | (`daemon_running`が偽) | - | 監視デーモンが動いていない(何も守られていない) | 危険 |
 
     `loki-killswitch status`は上記「最も危険」のケースを検知すると警告を表示する。
-- [ ] GUI(トレイアプリ) — 未着手
+- [x] GUI トレイアプリ(`loki_killswitch/tray_app.py`, `icons/`, `loki-killswitch-tray.desktop`)
+  - `loki-killswitch-tray`(GTK3 + AyatanaAppIndicator3)がタスクトレイに常駐し、
+    `get_status()`(CLIの`status`と全く同じ情報源)を2秒間隔でポーリングして
+    アイコン・ラベルを更新する。専用のIPCソケットは作らない。
+  - **状態→表示のマッピングは4パターン**(安全/武装/不明の3状態案は危険信号が
+    逆転するため訂正した。docs/HANDOFF.md参照): 監視デーモン未実行または
+    「VPN切断中なのに武装もされていない」が最も危険(赤)、武装中(VPN切断を
+    検知して遮断中、またはVPN復旧直後で解除待ちの一瞬)は黄、それ以外
+    (VPN接続中で未武装)が安全(緑)。
+  - この純粋なマッピング関数(`status_to_display`)はGTKに依存しないため、
+    PyGObjectが入っていない環境でもユニットテストできる
+    (`gi`のimportは`main()`の内部でのみ行う設計)。
+  - メニューから「詳しい状態を見る」(平易な日本語のダイアログ)、
+    「強制解除」「ファイアウォール復旧」を実行できる。後者2つは`pkexec`経由で
+    CLI本体を呼び出す(GUI自身はroot操作を一切行わない)。ユーザーが認証を
+    キャンセルした場合(pkexecの終了コード126/127)はエラー扱いにしない。
+  - トレイが「危険」状態への遷移を検知したら、デーモンとは独立してデスクトップ
+    通知を1回だけ出す(ラッチで抑制)。外部からの`disarm`等、デーモンの
+    通知(VPN状態の変化にのみ反応)では気付けないケースを補うため。
+  - アイコンはSVGのみを`icons/`に同梱し、`scripts/install.sh`が
+    `/usr/share/icons/hicolor/scalable/apps/`へコピーして`gtk-update-icon-cache`を
+    実行する(PNG変換等のビルド手順は不要。AppIndicatorがアイコン名から
+    テーマ経由で解決しlibrsvgが実行時にラスタライズする)。
+  - `.desktop`ファイルは`/usr/share/applications/`(アプリ一覧から手動起動)と
+    `/etc/xdg/autostart/`(次回ログインから自動起動)の両方に配置する。
+  - GUI関連の依存(PyGObject)は`pyproject.toml`の`[project.optional-dependencies] gui`に
+    分離し、デーモン本体・CLIには一切影響しない。
 
 ## 技術スタック(方針)
 
@@ -149,22 +175,34 @@ Phase 0を参照)。
 - **常駐方式**: systemd システムサービス(root権限、`systemd/`にテンプレート済み)
 - **ファイアウォール操作**: `ufw` コマンド経由(Loki Protectionと同じ方式で統一)
 - **設定**: JSON(`config/config.example.json`、Loki Protectionと同じ形式)
+- **GUI**: GTK3 + AyatanaAppIndicator3によるトレイアプリ(`loki-killswitch-tray`、任意)。
+  デーモン本体・CLIとは完全に分離されており(`[project.optional-dependencies] gui`)、
+  GUI無しでもキルスイッチとしての機能はすべて動作する。
 
 ## セットアップ
 
 ```bash
-sudo bash scripts/install.sh   # パッケージインストール + 設定ファイル作成(init-config含む)
+sudo bash scripts/install.sh
+```
 
+`install.sh`は以下を行う: パッケージインストール、`init-config`による設定ファイル作成、
+`install-service`によるsystemdサービス登録、GUIトレイのアイコン/ランチャー登録
+(次回ログインから自動起動)。
+
+```bash
 # /etc/loki-killswitch/config.json を編集し、vpn.interfaceとvpn.allowed_exceptions
 # (VPNサーバのエンドポイントを必ず含める)を設定してから:
 sudo loki-killswitch status              # 現在のVPN/キルスイッチ状態を確認
 sudo loki-killswitch run --dry-run       # まずdry-runで動作を確認(実際にはufwを変更しない)
-sudo loki-killswitch run                 # フォアグラウンドで起動(Ctrl-Cで停止・自動解除)
+sudo systemctl start loki-killswitch     # 常駐起動(以降は自動再起動・自動復帰)
 ```
 
-**systemdサービスとしての常駐化はT2-2で未実装。** それまでは上記のように
-`run`をフォアグラウンドで実行するか、手動で`systemd/loki-killswitch.service`を
-`/etc/systemd/system/`へ配置すること。
+GUIトレイ(`loki-killswitch-tray`)は次回ログインから自動起動する
+(手動で今すぐ試す場合は同名コマンドを実行)。root権限は不要(状態表示は
+読み取り専用、強制解除/復旧操作だけ`pkexec`でその都度認証を求める)。
+PyGObject/AyatanaAppIndicator3が入っていない環境では
+`apt install python3-gi gir1.2-ayatanaappindicator3-0.1`が必要
+(`install.sh`が不足時に警告する)。
 
 ## 開発を始める人へ
 

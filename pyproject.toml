@@ -11,8 +11,15 @@ requires-python = ">=3.9"
 license = { text = "MIT" }
 dependencies = []
 
+[project.optional-dependencies]
+# GUIトレイ(loki_killswitch/tray_app.py)専用。デーモン本体・CLIはこれ無しで動く。
+# PyGObject(gi)はKali/Xfceではapt(python3-gi, gir1.2-ayatanaappindicator3-0.1)で
+# 導入するのが一般的なため、pipパッケージとしてはあくまで開発/検証用の補助とする。
+gui = ["PyGObject"]
+
 [project.scripts]
 loki-killswitch = "loki_killswitch.cli:main"
+loki-killswitch-tray = "loki_killswitch.tray_app:main"
 
 [tool.setuptools.packages.find]
 include = ["loki_killswitch*"]
