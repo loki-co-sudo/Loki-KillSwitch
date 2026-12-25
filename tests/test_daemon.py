@@ -334,5 +334,59 @@ class KillSwitchDaemonLifecycleTest(DaemonTestBase):
         self.assertFalse(daemon._firewall.is_armed())
 
 
+class ArmingFailureTest(DaemonTestBase):
+    """武装できなかったのに「遮断しました」と通知しないことを固定化する。"""
+
+    def _disconnect(self, fake_run, dry_run=False, protection_marker=None):
+        """VPN切断を1回通知し、(デーモン, 通知のタイトル, 出力イベント種別)を返す。"""
+        events_path = self.tmp_path / "events.jsonl"
+        config = self._config(
+            event_export={"enabled": True, "output_path": str(events_path), "min_severity": "low"}
+        )
+        with patch("loki_killswitch.firewall.subprocess.run", side_effect=fake_run):
+            daemon = KillSwitchDaemon(config, dry_run=dry_run, sys_class_net=self.sys_class_net)
+            daemon._firewall._ufw_path = "ufw"
+            daemon._firewall._loki_protection_marker_path = (
+                protection_marker or self.tmp_path / "no-protection-marker.json"
+            )
+            with patch.object(daemon._notifier, "notify") as mock_notify:
+                daemon._on_vpn_change(False, "down")
+        titles = [call.args[0] for call in mock_notify.call_args_list]
+        self.assertEqual([call.kwargs["urgency"] for call in mock_notify.call_args_list], ["critical"])
+        events = [json.loads(line)["event_type"] for line in events_path.read_text(encoding="utf-8").splitlines()]
+        return daemon, titles, events
+
+    def _assert_reported_as_failure(self, result):
+        daemon, titles, events = result
+        self.assertEqual(titles, ["⚠ Loki KillSwitch 武装失敗"])
+        self.assertEqual(events, ["lockdown_failed"])
+        self.assertFalse(daemon._armed_by_me)
+        self.assertFalse(daemon._firewall.is_armed())
+
+    def test_reports_failure_when_ufw_is_inactive(self):
+        self._assert_reported_as_failure(self._disconnect(_fake_run_factory(active=False)))
+
+    def test_reports_failure_when_protection_default_deny_is_applied(self):
+        marker = self.tmp_path / "applied.json"
+        marker.write_text("{}")
+        self._assert_reported_as_failure(
+            self._disconnect(_fake_run_factory(), protection_marker=marker)
+        )
+
+    def test_reports_failure_when_ufw_command_fails(self):
+        self._assert_reported_as_failure(self._disconnect(_fake_run_factory(fail_args=["deny"])))
+
+    def test_reports_success_when_armed(self):
+        daemon, titles, events = self._disconnect(_fake_run_factory())
+        self.assertEqual(titles, ["⚠ Loki KillSwitch 作動"])
+        self.assertEqual(events, ["lockdown_applied"])
+        self.assertTrue(daemon._armed_by_me)
+
+    def test_dry_run_keeps_reporting_success(self):
+        _daemon, titles, events = self._disconnect(_fake_run_factory(), dry_run=True)
+        self.assertEqual(titles, ["⚠ Loki KillSwitch 作動"])
+        self.assertEqual(events, ["lockdown_applied"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -113,13 +113,26 @@ class KillSwitchDaemon:
             else:
                 self._log_info(f"VPN切断を検知しました(state={raw_state})。ロックダウンを適用します。")
                 self._firewall.apply_lockdown()
-                self._armed_by_me = True
-                self._notifier.notify(
-                    "⚠ Loki KillSwitch 作動",
-                    "VPN切断を検知したため、VPN以外の通信を遮断しました。",
-                    urgency="critical",
-                )
-                self._export_event("lockdown_applied", "critical", raw_state)
+                # apply_lockdown()はUFW無効・Protectionのdefault-deny適用中・コマンド失敗の
+                # ときに武装せず戻る。markerの有無で実際に武装できたかを確認し、素通しの
+                # まま「遮断しました」と通知しない(dry-runはmarkerを書かないため成功扱い)。
+                self._armed_by_me = self._dry_run or self._firewall.is_armed()
+                if self._armed_by_me:
+                    self._notifier.notify(
+                        "⚠ Loki KillSwitch 作動",
+                        "VPN切断を検知したため、VPN以外の通信を遮断しました。",
+                        urgency="critical",
+                    )
+                    self._export_event("lockdown_applied", "critical", raw_state)
+                else:
+                    self._log_warning("VPN切断を検知しましたが、ロックダウンを適用できませんでした。")
+                    self._notifier.notify(
+                        "⚠ Loki KillSwitch 武装失敗",
+                        "VPN切断を検知しましたが、ロックダウンを適用できませんでした。"
+                        "通信が遮断されていない可能性があります。ログを確認してください。",
+                        urgency="critical",
+                    )
+                    self._export_event("lockdown_failed", "critical", raw_state)
 
     def _export_event(self, event_type: str, severity: str, raw_state: str) -> None:
         if self._event_exporter is None:

@@ -127,7 +127,8 @@ Phase 0を参照)。
   - Loki Protectionの`alerting.py`と同じ経路(`loginctl`でアクティブなグラフィカル
     セッションを見つけ、`runuser`経由で`notify-send`を実行)を移植した。
   - 通知するのは「実際に何かが起きたとき」だけ: VPN切断を検知して武装した時
-    (critical)、および(武装されていた状態から)VPN復旧を検知して解除した時(normal)。
+    (critical)、武装を試みたが適用できなかった時(critical、「武装失敗」)、
+    および(武装されていた状態から)VPN復旧を検知して解除した時(normal)。
     平常時の起動(元々未武装)では通知しない。
   - `config.json`の`notification.enabled`で無効化できる。
   - systemdユニットに`runuser`実行に必要な`CAP_SETUID`/`CAP_SETGID`/
@@ -150,6 +151,16 @@ Phase 0を参照)。
     | (`daemon_running`が偽) | - | 監視デーモンが動いていない(何も守られていない) | 危険 |
 
     `loki-killswitch status`は上記「最も危険」のケースを検知すると警告を表示する。
+  - **「武装失敗」と通知されたとき**: VPNは切れているが、ロックダウンは適用されていない。
+    デーモンは同じ切断中に自動で再試行しないため、原因を直したあとデーモンを再起動する。
+    理由は `journalctl -u loki-killswitch` で確認できる。
+
+    | 原因 | 対処 |
+    |---|---|
+    | UFWが無効 | `sudo ufw enable` で有効化する |
+    | Loki Protectionの`default_deny_egress`が適用済み | 競合を避けるための仕様。外向き通信はProtection側のルールで制御されている |
+    | `ufw`コマンドの失敗 | 適用途中のルールはロールバックを試みる。ログのエラーを確認する |
+    | markerファイルの書き込み失敗 | 遮断ルールだけが残っている場合がある。`sudo loki-killswitch restore-firewall` で復旧する |
 - [x] GUI トレイアプリ(`loki_killswitch/tray_app.py`, `icons/`, `loki-killswitch-tray.desktop`)
   - `loki-killswitch-tray`(GTK3 + AyatanaAppIndicator3)がタスクトレイに常駐し、
     `get_status()`(CLIの`status`と全く同じ情報源)を2秒間隔でポーリングして
@@ -209,8 +220,8 @@ Phase 0を参照)。
     設定時にそれぞれの状態を表示する。
 - [x] Phase 3 T3-2 Loki Protectionとのイベント連携(`loki_killswitch/event_export.py`)
   - `config.event_export`(既定`enabled: false`)を有効化すると、武装
-    (`lockdown_applied`, severity=`critical`)/解除(`lockdown_released`,
-    severity=`low`)イベントを、Loki Protectionの`event_export.py`と同じ
+    (`lockdown_applied`, severity=`critical`)/武装失敗(`lockdown_failed`,
+    severity=`critical`)/解除(`lockdown_released`, severity=`low`)イベントを、Loki Protectionの`event_export.py`と同じ
     JSON Lines形式(`{"timestamp", "event_type", "severity", "details"}`)で
     追加出力する。メインログ・デスクトップ通知には一切影響しない完全に
     独立した経路で、書き込み失敗もデーモンを落とさない。
