@@ -270,7 +270,7 @@ PyGObject/AyatanaAppIndicator3が入っていない環境では
 ## 開発を始める人へ
 
 1. `docs/ROADMAP.md` を読み、Phase 1(MVP)から着手する。
-2. 開発ルールは `CLAUDE.md` に従う(ループ開発・README更新必須・完了後は自動commit/push)。
+2. 開発ルールは `AGENTS.md` に従う(作業場所・検証コマンド・README更新・commit/push の扱い)。
 3. 実装中の判断や引き継ぎ事項は `docs/HANDOFF.md` に随時追記する。
 4. Loki Protection(`~/projects/Loki-Protection-for-Kali-Linux`)のコードとREADMEは、
    同じ作者・同じ運用環境向けの姉妹プロジェクトなので、実装パターン(UFW操作、
